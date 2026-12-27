@@ -212,30 +212,17 @@ struct HuntsmanKeymapView: View {
     // MARK: - Driver Mode Alert Banner
 
     private var driverModeWarningBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(RazerTheme.warningAmber)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("键盘当前处于 Synapse 驱动劫持模式 (Driver Mode)")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundStyle(.white)
-                Text("该模式下滚轮会被强行当作鼠标滚轮。切回板载硬件模式后，滚轮音量与所有改键即刻原生生效。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(RazerTheme.warningAmber)
-            }
-            Spacer()
-            Button("一键切回板载硬件模式") {
+        ShadcnAlert(
+            title: "键盘当前处于 Synapse 驱动劫持模式",
+            message: "该模式下滚轮会被强行当作鼠标滚轮。切回板载硬件模式后，滚轮音量与所有改键即刻原生生效。",
+            icon: "exclamationmark.triangle.fill",
+            tone: .warning
+        ) {
+            Button("切回板载硬件模式") {
                 vm.setHuntsmanDeviceMode(.normal)
             }
-            .buttonStyle(RazerPillButtonStyle(isActive: true, accent: RazerTheme.acidGreen))
+            .buttonStyle(ShadcnButtonStyle(variant: .primary, size: .sm))
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(RazerTheme.warningAmber.opacity(0.10))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RazerTheme.warningAmber.opacity(0.45), lineWidth: 1))
-        )
     }
 
     // MARK: - 1. 1:1 Physical TKL Keyboard Chassis with Top-Right Dial & 2 Physical Buttons
@@ -244,28 +231,28 @@ struct HuntsmanKeymapView: View {
         let unitW: CGFloat = 33
         let gap: CGFloat = 3.5
 
-        return RazerCard(padding: 13) {
-            VStack(alignment: .leading, spacing: 10) {
+        return ShadcnCard(padding: 14) {
+            VStack(alignment: .leading, spacing: UI.Space.md) {
                 // Compact Top Toolbar: Layer + Quick Dial Mode + Sync
-                HStack(spacing: 8) {
-                    ForEach(HuntsmanKeyLayer.allCases) { layer in
-                        Button(layer == .normal ? "默认层" : "Fn 组合层") {
-                            vm.setHuntsmanKeyLayer(layer)
-                        }
-                        .buttonStyle(RazerPillButtonStyle(
-                            isActive: vm.huntsmanKeyLayer == layer,
-                            accent: layer == .normal ? RazerTheme.acidGreen : RazerTheme.cyberCyan
-                        ))
-                    }
+                HStack(spacing: UI.Space.sm) {
+                    ShadcnTabs(
+                        tabs: HuntsmanKeyLayer.allCases,
+                        selection: Binding(
+                            get: { vm.huntsmanKeyLayer },
+                            set: { vm.setHuntsmanKeyLayer($0) }
+                        ),
+                        title: { $0 == .normal ? "默认层" : "Fn 层" },
+                        fullWidth: false
+                    )
 
-                    Divider().frame(height: 16).overlay(Color.white.opacity(0.12))
+                    ShadcnSeparator(vertical: true).frame(height: 18)
 
                     // Quick Dial Presets inline
                     let dialIsVol = vm.huntsmanKeyMap[204] == .mediaKey(usage: HuntsmanMediaUsage.volumeUp.rawValue)
                         && vm.huntsmanKeyMap[206] == .mediaKey(usage: HuntsmanMediaUsage.volumeDown.rawValue)
-                    Text("滚轮:")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    Text("滚轮")
+                        .font(UI.FontToken.caption)
+                        .foregroundStyle(UI.ColorToken.mutedForeground)
                     dialQuickPill("音量", active: dialIsVol) {
                         vm.applyHuntsmanDialPreset(
                             up: .mediaKey(usage: HuntsmanMediaUsage.volumeUp.rawValue),
@@ -306,33 +293,30 @@ struct HuntsmanKeymapView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(size: 10.5, weight: .medium))
                             Text(vm.huntsmanKeymapLoading ? "读取中" : "同步")
                         }
                     }
-                    .buttonStyle(RazerPillButtonStyle(isActive: false))
+                    .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .sm))
                     .disabled(vm.huntsmanKeymapLoading)
                 }
 
-                // 1:1 Physical Keyboard Chassis (Top Bezel with Top-Right Buttons + Dial aligned over Nav Cluster!)
+                // 1:1 Physical Keyboard Chassis
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 8) {
-                        // Top Bezel Row: Branding on left + 1:1 Top-Right Physical Cluster aligned directly above PrtSc/ScrLk/Pause!
                         HStack(alignment: .center, spacing: 12) {
                             HStack(spacing: 8) {
-                                Text("CLICK ANY KEY, BUTTON OR DIAL TO REMAP")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.38))
-                                    .tracking(0.6)
+                                Text("点击任意按键、媒体键或数字滚轮进行改键")
+                                    .font(UI.FontToken.caption)
+                                    .foregroundStyle(UI.ColorToken.subtleForeground)
                                 Spacer()
                                 HStack(spacing: 10) {
-                                    legendDot(RazerTheme.acidGreen, "当前选中")
-                                    legendDot(RazerTheme.warningAmber, "已改键")
+                                    legendDot(UI.ColorToken.primary, "当前选中")
+                                    legendDot(UI.ColorToken.warning, "已改键")
                                 }
                             }
                             .frame(width: 545)
 
-                            // Physical Top-Right Cluster: [Button 1: Media] [Button 2: Dedicated] [Digital Dial ↑ / ● / ↓]
                             topRightPhysicalCluster
                         }
 
@@ -384,9 +368,12 @@ struct HuntsmanKeymapView: View {
                     }
                     .padding(12)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color(red: 0.045, green: 0.052, blue: 0.07))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+                        RoundedRectangle(cornerRadius: UI.Radius.lg, style: .continuous)
+                            .fill(UI.ColorToken.background)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UI.Radius.lg, style: .continuous)
+                            .strokeBorder(UI.ColorToken.border, lineWidth: 1)
                     )
                 }
             }
@@ -398,43 +385,56 @@ struct HuntsmanKeymapView: View {
         let btn2Act = vm.huntsmanKeyMap[214] ?? .razerSpecial(code: 0xF5)
 
         return HStack(spacing: 6) {
-            // Physical Button 1: Dedicated Media Button (1x / 2x / 3x click inside editor)
             Button {
                 vm.selectHuntsmanKey(isMediaButtonSelected ? vm.huntsmanSelectedKeyId : 205)
             } label: {
                 VStack(spacing: 1) {
                     Image(systemName: "playpause.fill")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8.5, weight: .semibold))
                     Text(mediaAct.shortBadge)
-                        .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                        .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                 }
-                .foregroundStyle(isMediaButtonSelected ? Color.black : RazerTheme.cyberCyan)
+                .foregroundStyle(isMediaButtonSelected ? UI.ColorToken.primaryForeground : UI.ColorToken.foreground)
                 .frame(width: 40, height: 30)
-                .razerInteractiveTile(accent: RazerTheme.cyberCyan, isSelected: isMediaButtonSelected, cornerRadius: 8)
+                .background(
+                    RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
+                        .fill(isMediaButtonSelected ? UI.ColorToken.primary : UI.ColorToken.secondary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
+                        .strokeBorder(isMediaButtonSelected ? UI.ColorToken.primary : UI.ColorToken.border, lineWidth: 1)
+                )
+                .pointerCursor()
             }
             .buttonStyle(.plain)
             .help("右上按钮 1 · 媒体控制键（支持单击/双击/三击分别定制）")
 
-            // Physical Button 2: Dedicated Control Button (214/215/216)
             Button {
                 vm.selectHuntsmanKey(isDedicatedButtonSelected ? vm.huntsmanSelectedKeyId : 214)
             } label: {
                 VStack(spacing: 1) {
                     Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8.5, weight: .semibold))
                     Text(btn2Act.shortBadge)
-                        .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                        .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                 }
-                .foregroundStyle(isDedicatedButtonSelected ? Color.black : RazerTheme.cyberCyan)
+                .foregroundStyle(isDedicatedButtonSelected ? UI.ColorToken.primaryForeground : UI.ColorToken.foreground)
                 .frame(width: 40, height: 30)
-                .razerInteractiveTile(accent: RazerTheme.cyberCyan, isSelected: isDedicatedButtonSelected, cornerRadius: 8)
+                .background(
+                    RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
+                        .fill(isDedicatedButtonSelected ? UI.ColorToken.primary : UI.ColorToken.secondary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
+                        .strokeBorder(isDedicatedButtonSelected ? UI.ColorToken.primary : UI.ColorToken.border, lineWidth: 1)
+                )
+                .pointerCursor()
             }
             .buttonStyle(.plain)
             .help("右上按钮 2 · 专用功能键")
 
-            // Physical Digital Dial (Knurled Wheel: ↑ Up / ● Click / ↓ Down)
             HStack(spacing: 2) {
                 dialSegment(keyId: 204, icon: "arrow.up", fallback: "VOL+")
                 dialSegment(keyId: 200, icon: "circle.fill", fallback: "MUTE")
@@ -442,9 +442,12 @@ struct HuntsmanKeymapView: View {
             }
             .padding(2)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isDialSelected ? RazerTheme.acidGreen.opacity(0.6) : Color.white.opacity(0.14), lineWidth: 1))
+                RoundedRectangle(cornerRadius: UI.Radius.sm + 2, style: .continuous)
+                    .fill(UI.ColorToken.muted)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: UI.Radius.sm + 2, style: .continuous)
+                    .strokeBorder(isDialSelected ? UI.ColorToken.primaryBorder : UI.ColorToken.border, lineWidth: 1)
             )
             .help("右上数字滚轮（分别点击 上旋 / 按压 / 下旋 独立定制）")
         }
@@ -458,59 +461,47 @@ struct HuntsmanKeymapView: View {
         } label: {
             VStack(spacing: 1) {
                 Image(systemName: icon)
-                    .font(.system(size: keyId == 200 ? 6 : 8, weight: .black))
+                    .font(.system(size: keyId == 200 ? 6 : 8, weight: .bold))
                 Text(badge)
-                    .font(.system(size: 7, weight: .black, design: .monospaced))
+                    .font(.system(size: 7, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? Color.black : RazerTheme.acidGreen)
+            .foregroundStyle(selected ? UI.ColorToken.primaryForeground : UI.ColorToken.foreground)
             .frame(width: 34, height: 26)
-            .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: selected, cornerRadius: 6)
+            .background(
+                RoundedRectangle(cornerRadius: UI.Radius.xs + 1, style: .continuous)
+                    .fill(selected ? UI.ColorToken.primary : UI.ColorToken.secondary.opacity(0.6))
+            )
+            .pointerCursor()
         }
         .buttonStyle(.plain)
     }
 
     private func dialQuickPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(active ? Color.black : Color.white.opacity(0.82))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: active, cornerRadius: 7)
-            .buttonStyle(.plain)
+            .buttonStyle(ShadcnButtonStyle(variant: active ? .selected : .outline, size: .sm))
     }
 
     private func legendDot(_ color: Color, _ label: String) -> some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 9.5)).foregroundStyle(.secondary)
+            Text(label).font(UI.FontToken.micro).foregroundStyle(UI.ColorToken.mutedForeground)
         }
     }
 
     // MARK: - 2. Compact In-Screen Deep Remap & Live Recorder Inspector
 
     private var deepRemapInspector: some View {
-        RazerCard(accentGlow: true, padding: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                // Header Row: Selected Key + Sub-Action Selector (for Multi-click Media Button / Dedicated Button / Dial) + Reset
+        ShadcnCard(padding: UI.Space.lg) {
+            VStack(alignment: .leading, spacing: UI.Space.md) {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 8) {
-                            Text(selectedMeta.detailName)
-                                .font(.system(size: 14, weight: .black, design: .rounded))
-                                .foregroundStyle(.white)
-                            Text("→ \(selectedLiveAction.displayName)")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundStyle(RazerTheme.acidGreen)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(RazerTheme.acidGreen.opacity(0.12), in: Capsule())
-                        }
-                    }
+                    Text(selectedMeta.detailName)
+                        .font(UI.FontToken.cardTitle)
+                        .foregroundStyle(UI.ColorToken.foreground)
+                    ShadcnBadge("→ \(selectedLiveAction.displayName)", variant: .primary)
 
                     Spacer()
 
-                    // Contextual Sub-Slot Switcher when top-right Media/Dedicated/Dial is selected!
                     if isMediaButtonSelected {
                         HStack(spacing: 4) {
                             subSlotPill("单击", keyId: 205)
@@ -534,27 +525,19 @@ struct HuntsmanKeymapView: View {
                     Button("恢复默认") {
                         vm.resetHuntsmanKeyToDefault(selectedMeta.id)
                     }
-                    .buttonStyle(RazerPillButtonStyle(isActive: false))
+                    .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .sm))
                 }
 
-                // Category Tabs (only show Analog Optical tab for analog keys)
                 let visibleTabs: [RemapCategoryTab] = selectedMeta.isAnalogOptical
                     ? RemapCategoryTab.allCases
                     : RemapCategoryTab.allCases.filter { $0 != .analog }
 
-                HStack(spacing: 6) {
-                    ForEach(visibleTabs) { tab in
-                        Button(tab.rawValue) {
-                            activeCategory = tab
-                        }
-                        .buttonStyle(RazerPillButtonStyle(
-                            isActive: activeCategory == tab,
-                            accent: tab == .disable ? RazerTheme.dangerRed : (tab == .analog ? RazerTheme.cyberCyan : RazerTheme.acidGreen)
-                        ))
-                    }
-                }
+                ShadcnTabs(
+                    tabs: visibleTabs,
+                    selection: $activeCategory,
+                    title: { $0.rawValue }
+                )
 
-                // Editor Body
                 switch activeCategory {
                 case .keyboard:
                     keyboardRecorderEditor
@@ -574,16 +557,10 @@ struct HuntsmanKeymapView: View {
     }
 
     private func subSlotPill(_ title: String, keyId: UInt8) -> some View {
-        let active = vm.huntsmanSelectedKeyId == keyId
-        return Button(title) {
+        Button(title) {
             vm.selectHuntsmanKey(keyId)
         }
-        .font(.system(size: 10.5, weight: .bold))
-        .foregroundStyle(active ? Color.black : Color.white.opacity(0.8))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .razerInteractiveTile(accent: RazerTheme.cyberCyan, isSelected: active, cornerRadius: 7)
-        .buttonStyle(.plain)
+        .buttonStyle(ShadcnButtonStyle(variant: vm.huntsmanSelectedKeyId == keyId ? .selected : .outline, size: .sm))
     }
 
     // MARK: - Live Shortcut Recorder + Curated Mac Presets + Optional Manual Key Picker
@@ -591,9 +568,8 @@ struct HuntsmanKeymapView: View {
     private var keyboardRecorderEditor: some View {
         let previewAction = HuntsmanKeyAction.keyCode(modifiers: draftModifiers, hidKey: draftHIDKey)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            // Live Press-to-Record Bar
-            HStack(spacing: 10) {
+        return VStack(alignment: .leading, spacing: UI.Space.md) {
+            HStack(spacing: UI.Space.sm) {
                 Button {
                     if isRecordingShortcut {
                         stopShortcutRecording()
@@ -603,29 +579,27 @@ struct HuntsmanKeymapView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(isRecordingShortcut ? RazerTheme.dangerRed : RazerTheme.cyberCyan)
-                            .frame(width: 8, height: 8)
-                            .shadow(color: isRecordingShortcut ? RazerTheme.dangerRed : RazerTheme.cyberCyan, radius: 5)
+                            .fill(isRecordingShortcut ? UI.ColorToken.destructive : UI.ColorToken.primary)
+                            .frame(width: 7, height: 7)
                         Text(isRecordingShortcut
                              ? "正在监听键盘… 请直接按下目标快捷键（按 Esc 取消）"
                              : "点击此处，直接按键盘录制快捷键")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(isRecordingShortcut ? RazerTheme.cyberCyan : .white)
+                            .font(UI.FontToken.label)
+                            .foregroundStyle(isRecordingShortcut ? UI.ColorToken.info : UI.ColorToken.foreground)
                         Spacer()
-                        Text(previewAction.displayName)
-                            .font(.system(size: 12.5, weight: .black, design: .monospaced))
-                            .foregroundStyle(RazerTheme.acidGreen)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(RazerTheme.acidGreen.opacity(0.14), in: Capsule())
+                        ShadcnBadge(previewAction.displayName, variant: .primary)
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .razerInteractiveTile(
-                        accent: isRecordingShortcut ? RazerTheme.cyberCyan : RazerTheme.acidGreen,
-                        isSelected: false,
-                        cornerRadius: 10
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                            .fill(UI.ColorToken.muted)
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                            .strokeBorder(isRecordingShortcut ? UI.ColorToken.info : UI.ColorToken.border, lineWidth: 1)
+                    )
+                    .pointerCursor()
                 }
                 .buttonStyle(.plain)
 
@@ -633,15 +607,14 @@ struct HuntsmanKeymapView: View {
                     stopShortcutRecording()
                     vm.assignHuntsmanKey(keyId: selectedMeta.id, action: previewAction)
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: true, accent: RazerTheme.acidGreen))
+                .buttonStyle(ShadcnButtonStyle(variant: .primary, size: .md))
 
                 Button(showManualKeyPicker ? "收起键表" : "手动选键") {
                     showManualKeyPicker.toggle()
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: showManualKeyPicker, accent: RazerTheme.cyberCyan))
+                .buttonStyle(ShadcnButtonStyle(variant: showManualKeyPicker ? .selected : .outline, size: .md))
             }
 
-            // Curated macOS High-Frequency Shortcut Grid (1-click write)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
                 ForEach(MacShortcutPreset.all) { preset in
                     let act = HuntsmanKeyAction.keyCode(modifiers: preset.modifiers, hidKey: preset.hidKey)
@@ -654,25 +627,34 @@ struct HuntsmanKeymapView: View {
                     } label: {
                         VStack(spacing: 2) {
                             Text(preset.title)
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(isCurrent ? Color.black : .white)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(UI.ColorToken.foreground)
                             Text(preset.badge)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(isCurrent ? Color.black.opacity(0.75) : RazerTheme.cyberCyan)
+                                .font(UI.FontToken.monoSmall)
+                                .foregroundStyle(isCurrent ? UI.ColorToken.primary : UI.ColorToken.mutedForeground)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: isCurrent, cornerRadius: 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                                .fill(isCurrent ? UI.ColorToken.secondary : UI.ColorToken.muted)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                                .strokeBorder(isCurrent ? UI.ColorToken.primaryBorder : UI.ColorToken.border, lineWidth: 1)
+                        )
+                        .pointerCursor()
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            // Expandable Manual Modifiers + Full HID Key Picker
             if showManualKeyPicker {
-                Divider().overlay(Color.white.opacity(0.08))
+                ShadcnSeparator()
                 HStack(spacing: 6) {
-                    Text("修饰键：").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("修饰键")
+                        .font(UI.FontToken.caption)
+                        .foregroundStyle(UI.ColorToken.mutedForeground)
                     modifierToggle("⌃ Ctrl", .leftCtrl)
                     modifierToggle("⌥ Option", .leftAlt)
                     modifierToggle("⇧ Shift", .leftShift)
@@ -680,7 +662,7 @@ struct HuntsmanKeymapView: View {
                     Spacer()
                     ForEach(hidCategories, id: \.self) { cat in
                         Button(cat) { keyFilterCategory = cat }
-                            .buttonStyle(RazerPillButtonStyle(isActive: keyFilterCategory == cat, accent: RazerTheme.cyberCyan))
+                            .buttonStyle(ShadcnButtonStyle(variant: keyFilterCategory == cat ? .selected : .outline, size: .sm))
                     }
                 }
 
@@ -689,12 +671,7 @@ struct HuntsmanKeymapView: View {
                     ForEach(filtered) { opt in
                         let active = draftHIDKey == opt.id
                         Button(opt.shortLabel) { draftHIDKey = opt.id }
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(active ? Color.black : .white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: active, cornerRadius: 7)
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShadcnButtonStyle(variant: active ? .selected : .outline, size: .sm, fullWidth: true))
                     }
                 }
             }
@@ -706,50 +683,45 @@ struct HuntsmanKeymapView: View {
         return Button(label) {
             if on { draftModifiers.remove(flag) } else { draftModifiers.insert(flag) }
         }
-        .buttonStyle(RazerPillButtonStyle(isActive: on, accent: RazerTheme.cyberCyan))
+        .buttonStyle(ShadcnButtonStyle(variant: on ? .selected : .outline, size: .sm))
     }
 
     private var mediaAndSystemEditor: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: UI.Space.sm), count: 4), spacing: UI.Space.sm) {
             ForEach(HuntsmanMediaUsage.allCases) { media in
                 let act = HuntsmanKeyAction.mediaKey(usage: media.rawValue)
-                Button(media.displayName) {
+                ShadcnOptionButton(title: media.displayName, isSelected: selectedLiveAction == act, size: .sm) {
                     vm.assignHuntsmanKey(keyId: selectedMeta.id, action: act)
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == act))
             }
             let sleepAct = HuntsmanKeyAction.systemPower(code: 130)
-            Button("系统休眠 (Sleep)") {
+            ShadcnOptionButton(title: "系统休眠 (Sleep)", isSelected: selectedLiveAction == sleepAct, accent: UI.ColorToken.warning, size: .sm) {
                 vm.assignHuntsmanKey(keyId: selectedMeta.id, action: sleepAct)
             }
-            .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == sleepAct, accent: RazerTheme.warningAmber))
         }
     }
 
     private var mouseActionEditor: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 7) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: UI.Space.sm), count: 5), spacing: UI.Space.sm) {
             ForEach(HuntsmanMouseAction.allCases) { m in
                 let act = HuntsmanKeyAction.mouseButton(buttonId: m.rawValue)
-                Button(m.displayName) {
+                ShadcnOptionButton(title: m.displayName, isSelected: selectedLiveAction == act, size: .sm) {
                     vm.assignHuntsmanKey(keyId: selectedMeta.id, action: act)
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == act, accent: RazerTheme.cyberCyan))
             }
-            Button("鼠标左键双击") {
+            ShadcnOptionButton(title: "鼠标左键双击", isSelected: selectedLiveAction == .doubleClick, size: .sm) {
                 vm.assignHuntsmanKey(keyId: selectedMeta.id, action: .doubleClick)
             }
-            .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == .doubleClick, accent: RazerTheme.cyberCyan))
         }
     }
 
     private var razerSpecialEditor: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: UI.Space.sm), count: 4), spacing: UI.Space.sm) {
             ForEach(HuntsmanRazerSpecial.allCases) { sp in
                 let act = HuntsmanKeyAction.razerSpecial(code: sp.rawValue)
-                Button(sp.displayName) {
+                ShadcnOptionButton(title: sp.displayName, isSelected: selectedLiveAction == act, size: .sm) {
                     vm.assignHuntsmanKey(keyId: selectedMeta.id, action: act)
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == act))
             }
         }
     }
@@ -757,48 +729,47 @@ struct HuntsmanKeymapView: View {
     private var disableKeyEditor: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("硬件级屏蔽此按键（防误触）")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundStyle(.white)
+                Text("硬件级屏蔽此按键")
+                    .font(UI.FontToken.label)
+                    .foregroundStyle(UI.ColorToken.foreground)
                 Text("禁用后该按键在当前层不会向 macOS 发送任何 HID 信号。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(UI.FontToken.caption)
+                    .foregroundStyle(UI.ColorToken.mutedForeground)
             }
             Spacer()
             Button("写入禁用 (OFF)") {
                 vm.assignHuntsmanKey(keyId: selectedMeta.id, action: .disabled)
             }
-            .buttonStyle(RazerPillButtonStyle(isActive: selectedLiveAction == .disabled, accent: RazerTheme.dangerRed))
+            .buttonStyle(ShadcnButtonStyle(variant: .destructive, size: .md))
         }
-        .padding(10)
-        .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .background(UI.ColorToken.muted, in: RoundedRectangle(cornerRadius: UI.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: UI.Radius.md).strokeBorder(UI.ColorToken.border, lineWidth: 1))
     }
 
     private var analogOpticalEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                // Target scope toggle: Single Key vs Whole Keyboard (keyId 255)
+        VStack(alignment: .leading, spacing: UI.Space.md) {
+            HStack(spacing: UI.Space.sm) {
                 Button("仅当前键 (\(selectedMeta.label))") { analogApplyToAll = false }
-                    .buttonStyle(RazerPillButtonStyle(isActive: !analogApplyToAll, accent: RazerTheme.cyberCyan))
+                    .buttonStyle(ShadcnButtonStyle(variant: !analogApplyToAll ? .selected : .outline, size: .sm))
                 Button("全键盘同步生效") { analogApplyToAll = true }
-                    .buttonStyle(RazerPillButtonStyle(isActive: analogApplyToAll, accent: RazerTheme.acidGreen))
+                    .buttonStyle(ShadcnButtonStyle(variant: analogApplyToAll ? .selected : .outline, size: .sm))
 
-                Divider().frame(height: 16).overlay(Color.white.opacity(0.12))
+                ShadcnSeparator(vertical: true).frame(height: 16)
 
-                // Quick Optical Presets
                 Button("1.2mm 电竞 + RT") {
                     draftActuationMm = 1.2
                     draftRTEnabled = true
                     draftRTUpMm = 0.2
                     draftRTDownMm = 0.2
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: false))
+                .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .sm))
 
-                Button("2.0mm 办公防误触") {
+                Button("2.0mm 办公") {
                     draftActuationMm = 2.0
                     draftRTEnabled = false
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: false))
+                .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .sm))
 
                 Spacer()
 
@@ -814,51 +785,60 @@ struct HuntsmanKeymapView: View {
                         applyToAll: analogApplyToAll
                     )
                 }
-                .buttonStyle(RazerPillButtonStyle(isActive: true, accent: RazerTheme.acidGreen))
+                .buttonStyle(ShadcnButtonStyle(variant: .primary, size: .sm))
             }
 
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: UI.Space.md) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("触发行程 (Actuation Point)")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Text("触发行程")
+                            .font(UI.FontToken.caption)
+                            .foregroundStyle(UI.ColorToken.mutedForeground)
                         Spacer()
                         Text(String(format: "%.1f mm", draftActuationMm))
-                            .font(.system(size: 12.5, weight: .black, design: .monospaced))
-                            .foregroundStyle(RazerTheme.acidGreen)
+                            .font(UI.FontToken.mono)
+                            .foregroundStyle(UI.ColorToken.primary)
                     }
-                    Slider(value: $draftActuationMm, in: 0.1...4.0, step: 0.1)
-                        .tint(RazerTheme.acidGreen)
+                    ShadcnSlider(
+                        value: Binding(
+                            get: { draftActuationMm },
+                            set: { draftActuationMm = (round($0 * 10.0) / 10.0) }
+                        ),
+                        range: 0.1...4.0
+                    )
                 }
-                .padding(10)
-                .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 10))
+                .padding(12)
+                .background(UI.ColorToken.muted, in: RoundedRectangle(cornerRadius: UI.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: UI.Radius.md).strokeBorder(UI.ColorToken.border, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Rapid Trigger 快速触发")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .font(UI.FontToken.caption)
+                            .foregroundStyle(UI.ColorToken.mutedForeground)
                         Spacer()
-                        Toggle("", isOn: $draftRTEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(RazerTheme.cyberCyan)
+                        ShadcnSwitch(isOn: $draftRTEnabled, tint: UI.ColorToken.info, compact: true)
                     }
-                    HStack(spacing: 8) {
-                        Text("灵敏度").font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        Slider(value: $draftRTUpMm, in: 0.1...1.0, step: 0.1)
-                            .tint(RazerTheme.cyberCyan)
-                            .disabled(!draftRTEnabled)
-                            .onChange(of: draftRTUpMm) { _, v in draftRTDownMm = v }
-                        Text(String(format: "%.1fmm", draftRTUpMm))
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundStyle(draftRTEnabled ? RazerTheme.cyberCyan : .secondary)
-                            .frame(width: 40, alignment: .trailing)
-                    }
+                    ShadcnSliderField(
+                        label: "灵敏度",
+                        valueText: String(format: "%.1fmm", draftRTUpMm),
+                        value: Binding(
+                            get: { draftRTUpMm },
+                            set: {
+                                let snapped = round($0 * 10.0) / 10.0
+                                draftRTUpMm = snapped
+                                draftRTDownMm = snapped
+                            }
+                        ),
+                        range: 0.1...1.0,
+                        tint: UI.ColorToken.info,
+                        labelWidth: 46,
+                        disabled: !draftRTEnabled
+                    )
                 }
-                .padding(10)
-                .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 10))
+                .padding(12)
+                .background(UI.ColorToken.muted, in: RoundedRectangle(cornerRadius: UI.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: UI.Radius.md).strokeBorder(UI.ColorToken.border, lineWidth: 1))
             }
         }
     }
@@ -941,44 +921,44 @@ private struct TKLKeycapButton: View {
         Button(action: action) {
             VStack(spacing: 1) {
                 Text(key.label)
-                    .font(.system(size: key.label.count > 3 ? 8.2 : 9.8, weight: .bold, design: .rounded))
-                    .foregroundStyle(isSelected ? Color.black : .white)
+                    .font(.system(size: key.label.count > 3 ? 8.2 : 9.8, weight: .semibold))
+                    .foregroundStyle(isSelected ? UI.ColorToken.primaryForeground : UI.ColorToken.foreground)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
                 if let liveAction, isModified {
                     Text(liveAction.shortBadge)
-                        .font(.system(size: 7.2, weight: .black, design: .monospaced))
-                        .foregroundStyle(isSelected ? Color.black.opacity(0.8) : RazerTheme.warningAmber)
+                        .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isSelected ? UI.ColorToken.primaryForeground.opacity(0.8) : UI.ColorToken.warning)
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 }
             }
             .frame(width: width, height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
                     .fill(
                         isSelected
-                            ? RazerTheme.acidGreen
+                            ? UI.ColorToken.primary
                             : (isHovering
-                                ? Color.white.opacity(0.14)
-                                : (isModified ? RazerTheme.warningAmber.opacity(0.14) : RazerTheme.bgCardElevated))
+                                ? UI.ColorToken.secondaryHover
+                                : (isModified ? UI.ColorToken.warningSoft : UI.ColorToken.muted))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous)
                             .strokeBorder(
                                 isSelected
-                                    ? RazerTheme.acidGreen
+                                    ? UI.ColorToken.primary
                                     : (isHovering
-                                        ? RazerTheme.acidGreen.opacity(0.6)
-                                        : (isModified ? RazerTheme.warningAmber.opacity(0.65) : Color.white.opacity(0.10))),
-                                lineWidth: isSelected ? 1.4 : 0.9
+                                        ? UI.ColorToken.borderHover
+                                        : (isModified ? UI.ColorToken.warning.opacity(0.55) : UI.ColorToken.border)),
+                                lineWidth: 1
                             )
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .animation(.easeOut(duration: 0.12), value: isHovering)
-            .animation(.easeOut(duration: 0.12), value: isSelected)
+            .contentShape(RoundedRectangle(cornerRadius: UI.Radius.sm, style: .continuous))
+            .animation(.easeOut(duration: 0.10), value: isHovering)
+            .animation(.easeOut(duration: 0.10), value: isSelected)
         }
         .buttonStyle(.plain)
         .onHover { hovering in

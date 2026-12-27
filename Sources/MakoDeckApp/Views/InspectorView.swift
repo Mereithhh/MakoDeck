@@ -10,102 +10,114 @@ struct InspectorView: View {
     @State private var hexArgs = "00"
 
     var body: some View {
-        VStack(spacing: 16) {
-            // Custom Multi-Device Protocol Packet Sender
-            RazerCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    RazerSectionHeader("多设备 HID 协议报文调试器", subtitle: "选择任意已接入的雷蛇 USB 设备，自动封包 Report ID 0x07 与 XOR 校验和", icon: "terminal.fill")
+        VStack(alignment: .leading, spacing: UI.Space.lg) {
+            ShadcnPageHeader(
+                title: "HID 底层协议调试台",
+                subtitle: "自动路由 Protocol 4.0 (64B) 与 Protocol 2.5 (90B) · 实时抓包与自定义指令测试",
+                stats: [
+                    ShadcnHeaderStat("\(vm.packetLogs.count) 条报文", variant: .neutral),
+                    ShadcnHeaderStat(String(format: "0x%04X", vm.inspectorTargetPID), variant: .info)
+                ]
+            ) {
+                Button("刷新全量") {
+                    Task { await vm.refreshAll() }
+                }
+                .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .md))
 
-                    // Target Device Selector
+                Button("清空日志") {
+                    vm.packetLogs.removeAll()
+                }
+                .buttonStyle(ShadcnButtonStyle(variant: .ghost, size: .md))
+            }
+
+            // Custom Command Sender
+            ShadcnCard {
+                VStack(alignment: .leading, spacing: UI.Space.md) {
+                    ShadcnCardHeader(
+                        "自定义报文发送器",
+                        description: "选择目标设备并填写十六进制 Class / Cmd / Len / Args，自动封包与校验"
+                    )
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(vm.discoveredDevices) { dev in
-                                Button {
+                                let shortName = dev.displayName
+                                    .replacingOccurrences(of: "Razer ", with: "")
+                                    .replacingOccurrences(of: " (2.4GHz)", with: "")
+                                    .replacingOccurrences(of: " TKL 8KHz", with: "")
+                                    .replacingOccurrences(of: " 35K", with: "")
+                                Button("\(shortName) (\(String(format: "%04X", dev.productID)))") {
                                     vm.inspectorTargetPID = dev.productID
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: dev.category.symbolName)
-                                            .font(.system(size: 10))
-                                        Text("\(dev.displayName) (\(String(format: "%04X", dev.productID)))")
-                                    }
                                 }
-                                .buttonStyle(RazerPillButtonStyle(isActive: vm.inspectorTargetPID == dev.productID, accent: dev.isSupported ? RazerTheme.acidGreen : RazerTheme.cyberCyan))
+                                .buttonStyle(ShadcnButtonStyle(
+                                    variant: vm.inspectorTargetPID == dev.productID ? .selected : .outline,
+                                    size: .sm
+                                ))
                             }
                         }
                     }
 
-                    HStack(spacing: 10) {
-                        hexField("Class (Hex)", text: $hexClass, width: 84)
-                        hexField("Cmd (Hex)", text: $hexCmd, width: 84)
-                        hexField("Len (Hex)", text: $hexSize, width: 84)
-                        hexField("Args (空格分隔 Hex)", text: $hexArgs, width: nil)
+                    HStack(alignment: .bottom, spacing: UI.Space.sm) {
+                        hexField("Class", text: $hexClass, width: 78)
+                        hexField("Cmd", text: $hexCmd, width: 78)
+                        hexField("Len", text: $hexSize, width: 78)
+                        hexField("Args（空格分隔 Hex）", text: $hexArgs, width: nil)
 
                         Button("发送指令") {
                             sendCustom()
                         }
-                        .buttonStyle(RazerPillButtonStyle(isActive: true))
-                        .padding(.top, 16)
+                        .buttonStyle(ShadcnButtonStyle(variant: .primary, size: .md))
                     }
                 }
             }
 
-            // Live Packet Stream
-            RazerCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        RazerSectionHeader("实时 HID 报文监视器", subtitle: "共记录 \(vm.packetLogs.count) 条收发报文", icon: "waveform.path.ecg.rectangle")
-                        Button("刷新全量状态") {
-                            Task { await vm.refreshAll() }
-                        }
-                        .buttonStyle(RazerPillButtonStyle(isActive: false))
-                        Button("清空日志") {
-                            vm.packetLogs.removeAll()
-                        }
-                        .buttonStyle(RazerPillButtonStyle(isActive: false))
-                    }
+            // Live Packet Log
+            ShadcnCard {
+                VStack(alignment: .leading, spacing: UI.Space.md) {
+                    ShadcnCardHeader(
+                        "实时 HID 报文流",
+                        description: "保留最近 60 条收发报文与耗时"
+                    )
 
                     if vm.packetLogs.isEmpty {
-                        Text("暂无 HID 报文记录，点击「刷新全量状态」或切换任意设置即可看到实时 64 字节通信报文。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                        Text("暂无 HID 报文记录，点击「刷新全量」或调整任意硬件参数即可查看 64B / 90B 通信报文。")
+                            .font(UI.FontToken.body)
+                            .foregroundStyle(UI.ColorToken.mutedForeground)
                             .padding(.vertical, 24)
                             .frame(maxWidth: .infinity)
                     } else {
                         LazyVStack(spacing: 6) {
                             ForEach(vm.packetLogs.prefix(40)) { entry in
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 8) {
-                                        Text(entry.statusName)
-                                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
-                                            .foregroundStyle(entry.isSuccess ? Color.black : .white)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(entry.isSuccess ? RazerTheme.acidGreen : RazerTheme.dangerRed, in: Capsule())
+                                        ShadcnBadge(entry.statusName, variant: entry.isSuccess ? .primary : .destructive)
 
                                         Text(String(format: "0x%02X/0x%02X", entry.commandClass, entry.commandID))
-                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(RazerTheme.cyberCyan)
+                                            .font(UI.FontToken.monoSmall)
+                                            .foregroundStyle(UI.ColorToken.info)
 
                                         Text(entry.label)
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .foregroundStyle(.white)
+                                            .font(UI.FontToken.label)
+                                            .foregroundStyle(UI.ColorToken.foreground)
+                                            .lineLimit(1)
 
                                         Spacer()
 
                                         Text(String(format: "%.1f ms", entry.durationMs))
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(.secondary)
+                                            .font(UI.FontToken.monoSmall)
+                                            .foregroundStyle(UI.ColorToken.subtleForeground)
                                     }
 
-                                    Text("TX: \(entry.txHex)")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.65))
-                                    Text("RX: \(entry.rxHex)")
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(RazerTheme.acidGreen.opacity(0.85))
+                                    Text("TX  \(entry.txHex)")
+                                        .font(UI.FontToken.monoSmall)
+                                        .foregroundStyle(UI.ColorToken.mutedForeground)
+                                    Text("RX  \(entry.rxHex)")
+                                        .font(UI.FontToken.monoSmall)
+                                        .foregroundStyle(UI.ColorToken.primary.opacity(0.85))
                                 }
-                                .padding(9)
-                                .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .padding(10)
+                                .background(UI.ColorToken.muted, in: RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: UI.Radius.md).strokeBorder(UI.ColorToken.border, lineWidth: 1))
                             }
                         }
                     }
@@ -117,16 +129,16 @@ struct InspectorView: View {
     private func hexField(_ title: String, text: Binding<String>, width: CGFloat?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .font(UI.FontToken.micro)
+                .foregroundStyle(UI.ColorToken.mutedForeground)
             TextField("", text: text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundStyle(RazerTheme.acidGreen)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                .font(UI.FontToken.mono)
+                .foregroundStyle(UI.ColorToken.foreground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(UI.ColorToken.input, in: RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: UI.Radius.md).strokeBorder(UI.ColorToken.border, lineWidth: 1))
                 .frame(width: width)
         }
     }

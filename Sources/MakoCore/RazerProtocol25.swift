@@ -47,58 +47,84 @@ public enum RazerProtocol25 {
         return MakoProtocol.Response(status: status, transactionID: tid, dataLength: dlen, commandClass: cls, commandID: cmd, data: data, raw: raw)
     }
 
-    // MARK: - Shared Chroma Extended Matrix Effects (Class 0x0F, Variable Storage 0x01)
+    // MARK: - Shared Chroma Extended Matrix Effects (Class 0x0F)
+    // Note: Byte 0 (`storage`) is Variable Storage (0x01 = VARSTORE, 0x00 = NOSTORE) on mice/mousemats,
+    // and Onboard Profile Slot ID (0x00 = active live buffer, 0x01..0x06 = onboard slots) on Huntsman V3 Pro.
 
-    public static func getChromaBrightness(region: UInt8) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Get Chroma Brightness (r\(region))", dataSize: 3, commandClass: 0x0F, commandID: 0x84, args: [0x01, region, 0x00])
+    public static func getChromaBrightness(region: UInt8, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Get Chroma Brightness (p\(storage)/r\(region))", dataSize: 3, commandClass: 0x0F, commandID: 0x84, args: [storage, region, 0x00])
     }
 
-    public static func setChromaBrightness(region: UInt8, brightness: UInt8) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Brightness (r\(region))", dataSize: 3, commandClass: 0x0F, commandID: 0x04, args: [0x01, region, brightness])
+    public static func setChromaBrightness(region: UInt8, brightness: UInt8, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Brightness (p\(storage)/r\(region))", dataSize: 3, commandClass: 0x0F, commandID: 0x04, args: [storage, region, brightness])
     }
 
-    public static func getChromaEffect(region: UInt8) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Get Chroma Effect (r\(region))", dataSize: 2, commandClass: 0x0F, commandID: 0x82, args: [0x01, region])
+    public static func getChromaEffect(region: UInt8, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Get Chroma Effect (p\(storage)/r\(region))", dataSize: 2, commandClass: 0x0F, commandID: 0x82, args: [storage, region])
     }
 
-    public static func setChromaOff(region: UInt8) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Off", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x00, 0x00, 0x00, 0x00])
+    public static func setChromaOff(region: UInt8, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Off", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x00, 0x00, 0x00, 0x00])
     }
 
-    public static func setChromaStatic(region: UInt8, color: MakoRGB) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Static", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x01, 0x00, 0x00, 0x01, color.r, color.g, color.b])
+    public static func setChromaStatic(region: UInt8, color: MakoRGB, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Static", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x01, 0x00, 0x00, 0x01, color.r, color.g, color.b])
     }
 
-    public static func setChromaBreathing(region: UInt8, primary: MakoRGB, secondary: MakoRGB? = nil, random: Bool = false) -> MakoProtocol.Command {
+    public static func setChromaBreathing(region: UInt8, primary: MakoRGB, secondary: MakoRGB? = nil, random: Bool = false, storage: UInt8 = 0x01) -> MakoProtocol.Command {
         if random {
-            return MakoProtocol.Command(name: "Set Chroma Breathing (Random)", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x02, 0x00, 0x00, 0x00])
+            return MakoProtocol.Command(name: "Set Chroma Breathing (Random)", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x02, 0x00, 0x00, 0x00])
         } else if let sec = secondary {
-            return MakoProtocol.Command(name: "Set Chroma Breathing (Dual)", dataSize: 12, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x02, 0x00, 0x00, 0x02, primary.r, primary.g, primary.b, sec.r, sec.g, sec.b])
+            return MakoProtocol.Command(name: "Set Chroma Breathing (Dual)", dataSize: 12, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x02, 0x00, 0x00, 0x02, primary.r, primary.g, primary.b, sec.r, sec.g, sec.b])
         } else {
-            return MakoProtocol.Command(name: "Set Chroma Breathing (Single)", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x02, 0x00, 0x00, 0x01, primary.r, primary.g, primary.b])
+            return MakoProtocol.Command(name: "Set Chroma Breathing (Single)", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x02, 0x00, 0x00, 0x01, primary.r, primary.g, primary.b])
         }
     }
 
-    public static func setChromaSpectrum(region: UInt8) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Spectrum", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x03, 0x00, 0x00, 0x00])
+    public static func setChromaSpectrum(region: UInt8, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Spectrum", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x03, 0x00, 0x00, 0x00])
     }
 
-    public static func setChromaWave(region: UInt8, direction: UInt8 = 1, speed: UInt8 = 0x28) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Wave", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x04, direction, speed, 0x00])
+    public static func setChromaWave(region: UInt8, direction: UInt8 = 1, speed: UInt8 = 0x28, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Wave", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x04, direction, speed, 0x00])
     }
 
-    public static func setChromaReactive(region: UInt8, color: MakoRGB, speed: UInt8 = 2) -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Set Chroma Reactive", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x05, 0x00, speed, 0x01, color.r, color.g, color.b])
+    public static func setChromaReactive(region: UInt8, color: MakoRGB, speed: UInt8 = 2, storage: UInt8 = 0x01) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Reactive", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x05, 0x00, speed, 0x01, color.r, color.g, color.b])
     }
 
-    public static func setChromaStarlight(region: UInt8, primary: MakoRGB, secondary: MakoRGB? = nil, random: Bool = false, speed: UInt8 = 2) -> MakoProtocol.Command {
+    public static func setChromaStarlight(region: UInt8, primary: MakoRGB, secondary: MakoRGB? = nil, random: Bool = false, speed: UInt8 = 2, storage: UInt8 = 0x01) -> MakoProtocol.Command {
         if random {
-            return MakoProtocol.Command(name: "Set Chroma Starlight (Random)", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x07, 0x00, speed, 0x00])
+            return MakoProtocol.Command(name: "Set Chroma Starlight (Random)", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x07, 0x00, speed, 0x00])
         } else if let sec = secondary {
-            return MakoProtocol.Command(name: "Set Chroma Starlight (Dual)", dataSize: 12, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x07, 0x00, speed, 0x02, primary.r, primary.g, primary.b, sec.r, sec.g, sec.b])
+            return MakoProtocol.Command(name: "Set Chroma Starlight (Dual)", dataSize: 12, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x07, 0x00, speed, 0x02, primary.r, primary.g, primary.b, sec.r, sec.g, sec.b])
         } else {
-            return MakoProtocol.Command(name: "Set Chroma Starlight (Single)", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [0x01, region, 0x07, 0x00, speed, 0x01, primary.r, primary.g, primary.b])
+            return MakoProtocol.Command(name: "Set Chroma Starlight (Single)", dataSize: 9, commandClass: 0x0F, commandID: 0x02, args: [storage, region, 0x07, 0x00, speed, 0x01, primary.r, primary.g, primary.b])
         }
+    }
+
+    public static func setChromaCustomMode(region: UInt8 = 0x00) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Chroma Custom Mode", dataSize: 6, commandClass: 0x0F, commandID: 0x02, args: [0x00, region, 0x08, 0x00, 0x00, 0x00])
+    }
+
+    public static func setChromaCustomFrame(row: UInt8 = 0, colors: [MakoRGB], expectResponse: Bool = true) -> MakoProtocol.Command {
+        let clamped = Array(colors.prefix(25))
+        let stopCol = UInt8(max(0, clamped.count - 1))
+        var args: [UInt8] = [0x00, 0x00, row, 0x00, stopCol]
+        args.reserveCapacity(5 + clamped.count * 3)
+        for c in clamped {
+            args.append(c.r)
+            args.append(c.g)
+            args.append(c.b)
+        }
+        return MakoProtocol.Command(
+            name: "Set Chroma Custom Frame (\(clamped.count) LEDs)",
+            dataSize: UInt8(args.count),
+            commandClass: 0x0F,
+            commandID: 0x03,
+            args: args,
+            expectResponse: expectResponse
+        )
     }
 }
 

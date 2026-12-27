@@ -5,120 +5,79 @@ struct DashboardView: View {
     var vm: MakoViewModel
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: UI.Space.lg) {
             // 1. One-click Smart Scenes
-            RazerCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    RazerSectionHeader("一键场景模式", subtitle: "同时联动防休眠、硬件 EQ 与 Chroma RGB 灯效", icon: "wand.and.stars")
+            ShadcnCard {
+                VStack(alignment: .leading, spacing: UI.Space.md) {
+                    ShadcnCardHeader(
+                        "一键场景模式",
+                        description: "同时联动防休眠、硬件 EQ 与全桌面 Chroma 氛围灯效"
+                    )
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: UI.Space.md), count: 4), spacing: UI.Space.md) {
                         ForEach(MakoViewModel.smartScenes) { scene in
-                            Button {
+                            SmartSceneCard(scene: scene) {
                                 vm.applyScene(scene)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Image(systemName: scene.icon)
-                                            .font(.system(size: 15, weight: .bold))
-                                            .foregroundStyle(scene.accent)
-                                        Spacer()
-                                        Image(systemName: "arrow.up.right")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.35))
-                                    }
-                                    Text(scene.title)
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(.white)
-                                    Text(scene.subtitle)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12)
-                                .razerInteractiveTile(accent: scene.accent, isSelected: false, cornerRadius: 11)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
 
-            // 2. Two-column core controls: Anti-Sleep Hero + Audio Source
-            HStack(alignment: .top, spacing: 14) {
-                // Hardware Auto-Sleep Guard
-                RazerCard(accentGlow: !vm.snapshot.autoSleepEnabled) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        RazerSectionHeader("固件防休眠守护", subtitle: "直接写入硬件 NVRAM，拔线/重启持久生效", icon: "bolt.shield.fill")
+            // 2. Two-column core controls: Anti-Sleep + Audio Source
+            HStack(alignment: .top, spacing: UI.Space.lg) {
+                ShadcnCard(fillHeight: true) {
+                    VStack(alignment: .leading, spacing: UI.Space.md) {
+                        ShadcnCardHeader(
+                            "固件防休眠守护",
+                            description: "写入硬件持久存储，重启与拔线均生效"
+                        )
 
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(vm.snapshot.autoSleepEnabled ? "自动休眠已开启（约 \(vm.snapshot.sleepTimeoutSeconds / 60) 分钟）" : "自动休眠已永久关闭")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundStyle(vm.snapshot.autoSleepEnabled ? RazerTheme.warningAmber : RazerTheme.acidGreen)
-                                Text(vm.snapshot.autoSleepEnabled ? "静音超时后音响会休眠断连" : "音响将保持常亮待命，不再需要长按 5 秒重启")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Toggle("", isOn: Binding(
+                        ShadcnToggleRow(
+                            title: vm.snapshot.autoSleepEnabled ? "自动休眠已开启（\(vm.snapshot.sleepTimeoutSeconds / 60) 分钟）" : "自动休眠已关闭",
+                            description: vm.snapshot.autoSleepEnabled ? "无音频超时后音箱会进入休眠断连" : "音箱保持常亮待命，无需手动重启",
+                            isOn: Binding(
                                 get: { !vm.snapshot.autoSleepEnabled },
                                 set: { keepAwake in vm.setAutoSleep(enabled: !keepAwake) }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(RazerTheme.acidGreen)
-                        }
+                            )
+                        )
 
-                        Divider().overlay(Color.white.opacity(0.07))
+                        ShadcnSeparator()
 
-                        HStack(spacing: 8) {
-                            Image(systemName: "waveform.badge.mic")
-                                .foregroundStyle(vm.keepAliveEnabled ? RazerTheme.cyberCyan : .secondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("蓝牙双保险：静默音频心跳")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.9))
-                                Text("极低电平 -88 dBFS，人耳不可闻")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Toggle("", isOn: Binding(
+                        ShadcnToggleRow(
+                            title: "蓝牙静默心跳保活",
+                            description: "输出 -88 dBFS 不可闻正弦信号，纯蓝牙模式额外兜底",
+                            tint: UI.ColorToken.info,
+                            isOn: Binding(
                                 get: { vm.keepAliveEnabled },
                                 set: { vm.toggleKeepAlive($0) }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(RazerTheme.cyberCyan)
-                        }
+                            )
+                        )
                     }
                 }
 
-                // Input Source Switcher + I/O Status
-                RazerCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        RazerSectionHeader("输入音源与接口状态", subtitle: "一键切换硬件通道，无需按音箱实体键", icon: "arrow.triangle.swap")
+                ShadcnCard(fillHeight: true) {
+                    VStack(alignment: .leading, spacing: UI.Space.md) {
+                        ShadcnCardHeader(
+                            "输入音源与接口",
+                            description: "直接切换硬件输入通道"
+                        )
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: UI.Space.sm) {
                             ForEach(MakoAudioSource.allCases) { src in
-                                Button {
+                                ShadcnOptionButton(
+                                    title: src.shortName,
+                                    icon: src.symbolName,
+                                    isSelected: vm.snapshot.audioSource == src
+                                ) {
                                     vm.setAudioSource(src)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: src.symbolName)
-                                        Text(src.shortName)
-                                    }
-                                    .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(RazerPillButtonStyle(isActive: vm.snapshot.audioSource == src))
                             }
                         }
 
-                        Divider().overlay(Color.white.opacity(0.07))
+                        ShadcnSeparator()
 
-                        HStack(spacing: 12) {
+                        HStack(spacing: UI.Space.sm) {
                             ioBadge("USB", active: vm.snapshot.audioIOStatus.usb || vm.snapshot.isConnected)
                             ioBadge("BT", active: vm.snapshot.audioIOStatus.bluetooth)
                             ioBadge("AUX", active: vm.snapshot.audioIOStatus.auxIn)
@@ -128,132 +87,152 @@ struct DashboardView: View {
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
 
-            // 3. Bottom row: Mac CoreAudio Bridge + Quick Lighting & EQ + PD Power
-            HStack(alignment: .top, spacing: 14) {
-                // Mac System Audio Output & Volume
-                RazerCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            RazerSectionHeader("macOS 音频直控", subtitle: "原生 CoreAudio 输出切换与系统音量", icon: "speaker.wave.3.fill")
+            // 3. Bottom row: macOS Audio + Quick Lighting & Power
+            HStack(alignment: .top, spacing: UI.Space.lg) {
+                ShadcnCard(fillHeight: true) {
+                    VStack(alignment: .leading, spacing: UI.Space.md) {
+                        ShadcnCardHeader(
+                            "macOS 音频输出",
+                            description: "原生 CoreAudio 输出设备与系统音量"
+                        ) {
+                            let isMakoDefault = vm.macOutputs.first(where: { $0.isDefault })?.isMako == true
                             Button("切到 Mako X") {
                                 vm.switchMacOutputToMako()
                             }
-                            .buttonStyle(RazerPillButtonStyle(isActive: vm.macOutputs.first(where: { $0.isDefault })?.isMako == true))
+                            .buttonStyle(ShadcnButtonStyle(variant: isMakoDefault ? .selected : .outline, size: .sm))
                         }
 
-                        HStack(spacing: 10) {
+                        HStack(spacing: UI.Space.md) {
                             Button {
                                 vm.toggleMacMute()
                             } label: {
                                 Image(systemName: vm.macMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .foregroundStyle(vm.macMuted ? RazerTheme.dangerRed : RazerTheme.acidGreen)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(vm.macMuted ? UI.ColorToken.destructive : UI.ColorToken.mutedForeground)
                                     .frame(width: 24)
+                                    .pointerCursor()
                             }
                             .buttonStyle(.plain)
 
-                            Slider(
-                                value: Binding(
-                                    get: { vm.macVolume },
-                                    set: { vm.updateMacVolume($0) }
-                                ),
-                                in: 0...1
+                            ShadcnSlider(
+                                value: Binding(get: { vm.macVolume }, set: { vm.updateMacVolume($0) }),
+                                range: 0...1
                             )
-                            .tint(RazerTheme.acidGreen)
 
                             Text("\(Int(round(vm.macVolume * 100)))%")
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, alignment: .trailing)
+                                .font(UI.FontToken.mono)
+                                .foregroundStyle(UI.ColorToken.foreground)
+                                .frame(width: 40, alignment: .trailing)
                         }
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 ForEach(vm.macOutputs) { dev in
-                                    Button {
+                                    Button(dev.name) {
                                         vm.selectMacOutput(dev)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            if dev.isMako {
-                                                Image(systemName: "bolt.fill")
-                                                    .font(.system(size: 9))
-                                            }
-                                            Text(dev.name)
-                                                .lineLimit(1)
-                                        }
                                     }
-                                    .buttonStyle(RazerPillButtonStyle(isActive: dev.isDefault, accent: dev.isMako ? RazerTheme.acidGreen : RazerTheme.cyberCyan))
+                                    .buttonStyle(ShadcnButtonStyle(variant: dev.isDefault ? .selected : .outline, size: .sm))
                                 }
                             }
                         }
                     }
                 }
 
-                // Quick Lighting + Power Telemetry
-                RazerCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            RazerSectionHeader("供电与灯效速控", subtitle: vm.snapshot.powerStatus.pdStatus.label, icon: "bolt.fill")
-                            Button(vm.snapshot.chroma.brightness > 0 && vm.snapshot.chroma.mode != .off ? "一键关灯" : "一键开灯") {
+                ShadcnCard(fillHeight: true) {
+                    VStack(alignment: .leading, spacing: UI.Space.md) {
+                        let isLit = vm.snapshot.chroma.brightness > 0 && vm.snapshot.chroma.mode != .off
+                        ShadcnCardHeader(
+                            "供电与灯效速控",
+                            description: vm.snapshot.powerStatus.pdStatus.label
+                        ) {
+                            Button(isLit ? "关灯" : "开灯") {
                                 vm.toggleLightingQuick()
                             }
-                            .buttonStyle(RazerPillButtonStyle(isActive: vm.snapshot.chroma.brightness > 0 && vm.snapshot.chroma.mode != .off))
+                            .buttonStyle(ShadcnButtonStyle(variant: isLit ? .outline : .primary, size: .sm))
                         }
 
-                        HStack(spacing: 10) {
-                            Image(systemName: "sun.max.fill")
-                                .foregroundStyle(RazerTheme.acidGreen)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(vm.snapshot.chroma.brightness) },
-                                    set: { vm.setBrightness(UInt8($0)) }
-                                ),
-                                in: 0...255,
-                                step: 1
-                            )
-                            .tint(RazerTheme.acidGreen)
-                            Text("\(vm.snapshot.chroma.brightnessPercent)%")
-                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                .frame(width: 38, alignment: .trailing)
-                        }
+                        ShadcnSliderField(
+                            label: "底座亮度",
+                            valueText: "\(vm.snapshot.chroma.brightnessPercent)%",
+                            value: Binding(
+                                get: { Double(vm.snapshot.chroma.brightness) },
+                                set: { vm.setBrightness(UInt8(round($0))) }
+                            ),
+                            range: 0...255
+                        )
 
-                        HStack(spacing: 8) {
-                            telemetryPill("USB 供电", vm.snapshot.powerStatus.pcStatus.label, color: RazerTheme.cyberCyan)
-                            telemetryPill("当前 EQ", vm.snapshot.eqPreset.shortName, color: RazerTheme.acidGreen)
+                        HStack(spacing: UI.Space.sm) {
+                            ShadcnStatCard(label: "USB 供电", value: vm.snapshot.powerStatus.pcStatus.label)
+                            ShadcnStatCard(label: "当前 EQ", value: vm.snapshot.eqPreset.shortName, accent: UI.ColorToken.primary)
                         }
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func ioBadge(_ title: String, active: Bool) -> some View {
         HStack(spacing: 5) {
             Circle()
-                .fill(active ? RazerTheme.acidGreen : Color.white.opacity(0.2))
-                .frame(width: 6, height: 6)
+                .fill(active ? UI.ColorToken.primary : UI.ColorToken.subtleForeground.opacity(0.35))
+                .frame(width: 5.5, height: 5.5)
             Text(title)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(active ? .white : .secondary)
+                .font(UI.FontToken.monoSmall)
+                .foregroundStyle(active ? UI.ColorToken.foreground : UI.ColorToken.subtleForeground)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color.white.opacity(active ? 0.08 : 0.03), in: Capsule())
+        .background(UI.ColorToken.muted, in: Capsule())
+        .overlay(Capsule().strokeBorder(UI.ColorToken.border, lineWidth: 1))
     }
+}
 
-    private func telemetryPill(_ label: String, _ value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 9.5))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(color)
-                .lineLimit(1)
+private struct SmartSceneCard: View {
+    let scene: MakoSmartScene
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: scene.icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(scene.accent)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(UI.ColorToken.subtleForeground)
+                }
+                Text(scene.title)
+                    .font(UI.FontToken.label)
+                    .foregroundStyle(UI.ColorToken.foreground)
+                Text(scene.subtitle)
+                    .font(UI.FontToken.micro)
+                    .foregroundStyle(UI.ColorToken.mutedForeground)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                    .fill(isHovering ? UI.ColorToken.secondary : UI.ColorToken.muted)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                    .strokeBorder(isHovering ? UI.ColorToken.borderHover : UI.ColorToken.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous))
+            .animation(.easeOut(duration: 0.12), value: isHovering)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
     }
 }

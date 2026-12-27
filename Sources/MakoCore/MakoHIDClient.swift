@@ -30,6 +30,7 @@ public final class MakoHIDClient: @unchecked Sendable {
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
     private var transactionCounter: UInt8 = 0
+    private var lastNoResponseSendTime: CFAbsoluteTime = 0
 
     public var onConnectionChanged: (@Sendable (Bool) -> Void)?
     public var onPacketLogged: (@Sendable (MakoPacketLogEntry) -> Void)?
@@ -73,9 +74,17 @@ public final class MakoHIDClient: @unchecked Sendable {
 
             if openRes == kIOReturnSuccess,
                let devs = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice>,
-               let first = devs.first {
-                self.attachLocked(first)
+               let best = self.pickBestDevice(devs) {
+                self.attachLocked(best)
             }
+        }
+    }
+
+    private func pickBestDevice(_ devs: Set<IOHIDDevice>) -> IOHIDDevice? {
+        devs.max { a, b in
+            let fa = (IOHIDDeviceGetProperty(a, kIOHIDMaxFeatureReportSizeKey as CFString) as? Int) ?? 0
+            let fb = (IOHIDDeviceGetProperty(b, kIOHIDMaxFeatureReportSizeKey as CFString) as? Int) ?? 0
+            return fa < fb
         }
     }
 
@@ -101,8 +110,11 @@ public final class MakoHIDClient: @unchecked Sendable {
 
     private func attachLocked(_ dev: IOHIDDevice) {
         if device === dev { return }
-        if let old = device {
-            IOHIDDeviceClose(old, IOOptionBits(kIOHIDOptionsTypeNone))
+        let newFeat = (IOHIDDeviceGetProperty(dev, kIOHIDMaxFeatureReportSizeKey as CFString) as? Int) ?? 0
+        if let existing = device {
+            let oldFeat = (IOHIDDeviceGetProperty(existing, kIOHIDMaxFeatureReportSizeKey as CFString) as? Int) ?? 0
+            if newFeat < oldFeat { return }
+            IOHIDDeviceClose(existing, IOOptionBits(kIOHIDOptionsTypeNone))
         }
         let res = IOHIDDeviceOpen(dev, IOOptionBits(kIOHIDOptionsTypeNone))
         if res == kIOReturnSuccess {
@@ -144,58 +156,90 @@ public final class MakoHIDClient: @unchecked Sendable {
             throw MakoHIDError.deviceNotConnected
         }
 
+        // Give the MCU a brief settle window when transitioning from fire-and-forget 0x0F/0x03 custom frames
+        // to an acknowledged control command (0x0F/0x02 or 0x0F/0x04), preventing dropped packets.
+        if command.expectResponse && lastNoResponseSendTime > 0 {
+            let elapsed = CFAbsoluteTimeGetCurrent() - lastNoResponseSendTime
+            if elapsed < 0.020 {
+                usleep(useconds_t((0.020 - elapsed) * 1_000_000))
+            }
+            lastNoResponseSendTime = 0
+        }
+
         let startTime = CFAbsoluteTimeGetCurrent()
-        transactionCounter = (transactionCounter % 31) + 1
-        var txReport = MakoProtocol.encodeReport(command: command, transactionCounter: transactionCounter)
+        var finalTx: [UInt8] = []
+        var finalResponse: MakoProtocol.Response?
 
-        let setResult = IOHIDDeviceSetReport(
-            dev,
-            kIOHIDReportTypeFeature,
-            CFIndex(MakoProtocol.reportID),
-            &txReport,
-            txReport.count
-        )
-        guard setResult == kIOReturnSuccess else {
-            throw MakoHIDError.setReportFailed(setResult)
-        }
+        let maxSends = command.expectResponse ? 2 : 1
+        for sendAttempt in 0..<maxSends {
+            transactionCounter = (transactionCounter % 31) + 1
+            var txReport = MakoProtocol.encodeReport(command: command, transactionCounter: transactionCounter)
+            let expectedTID = txReport[2]
+            finalTx = txReport
 
-        if !command.expectResponse {
-            return MakoProtocol.Response(
-                status: MakoProtocol.Status.success.rawValue,
-                transactionID: txReport[2],
-                dataLength: Int(command.dataSize),
-                commandClass: command.commandClass,
-                commandID: command.commandID,
-                data: command.args,
-                raw: txReport
-            )
-        }
-
-        var lastResponse: MakoProtocol.Response?
-        for attempt in 0..<4 {
-            usleep(attempt == 0 ? 30_000 : 25_000)
-            var rxReport = [UInt8](repeating: 0, count: MakoProtocol.reportLength)
-            rxReport[0] = MakoProtocol.reportID
-            var rxLen: CFIndex = rxReport.count
-            let getResult = IOHIDDeviceGetReport(
+            let setResult = IOHIDDeviceSetReport(
                 dev,
                 kIOHIDReportTypeFeature,
                 CFIndex(MakoProtocol.reportID),
-                &rxReport,
-                &rxLen
+                &txReport,
+                txReport.count
             )
-            guard getResult == kIOReturnSuccess else {
-                throw MakoHIDError.getReportFailed(getResult)
+            guard setResult == kIOReturnSuccess else {
+                throw MakoHIDError.setReportFailed(setResult)
             }
-            let decoded = MakoProtocol.decodeReport(rxReport)
-            lastResponse = decoded
-            if decoded.status == MakoProtocol.Status.busy.rawValue {
-                continue
+
+            if !command.expectResponse {
+                lastNoResponseSendTime = CFAbsoluteTimeGetCurrent()
+                return MakoProtocol.Response(
+                    status: MakoProtocol.Status.success.rawValue,
+                    transactionID: expectedTID,
+                    dataLength: Int(command.dataSize),
+                    commandClass: command.commandClass,
+                    commandID: command.commandID,
+                    data: command.args,
+                    raw: txReport
+                )
             }
-            break
+
+            var matchedResponse: MakoProtocol.Response?
+            for attempt in 0..<5 {
+                usleep(attempt == 0 ? 30_000 : 25_000)
+                var rxReport = [UInt8](repeating: 0, count: MakoProtocol.reportLength)
+                rxReport[0] = MakoProtocol.reportID
+                var rxLen: CFIndex = rxReport.count
+                let getResult = IOHIDDeviceGetReport(
+                    dev,
+                    kIOHIDReportTypeFeature,
+                    CFIndex(MakoProtocol.reportID),
+                    &rxReport,
+                    &rxLen
+                )
+                guard getResult == kIOReturnSuccess else {
+                    throw MakoHIDError.getReportFailed(getResult)
+                }
+                let decoded = MakoProtocol.decodeReport(rxReport)
+                finalResponse = decoded
+                if decoded.status == MakoProtocol.Status.busy.rawValue {
+                    continue
+                }
+                // Guard against stale responses left over from prior fire-and-forget 0x0F/0x03 frames.
+                if decoded.commandClass != command.commandClass || decoded.commandID != command.commandID {
+                    continue
+                }
+                matchedResponse = decoded
+                break
+            }
+
+            if let matched = matchedResponse, matched.isSuccess {
+                finalResponse = matched
+                break
+            }
+            if sendAttempt == 0 {
+                usleep(20_000)
+            }
         }
 
-        let response = lastResponse ?? MakoProtocol.Response(
+        let response = finalResponse ?? MakoProtocol.Response(
             status: MakoProtocol.Status.timeout.rawValue,
             transactionID: 0,
             dataLength: 0,
@@ -214,7 +258,7 @@ public final class MakoHIDClient: @unchecked Sendable {
                 commandID: command.commandID,
                 status: response.status,
                 durationMs: elapsedMs,
-                txHex: MakoProtocol.hexPreview(txReport, limit: 20),
+                txHex: MakoProtocol.hexPreview(finalTx, limit: 20),
                 rxHex: MakoProtocol.hexPreview(response.raw, limit: 20)
             )
             onPacketLogged?(entry)

@@ -36,7 +36,7 @@ public struct SeirenV3MiniSnapshot: Equatable, Sendable {
     }
 
     public var hasFirmwareUpdateAvailable: Bool {
-        firmwareVersion != "—" && firmwareVersion < latestKnownFirmware
+        FirmwareUpdateService.isNewerVersion(latestKnownFirmware, than: firmwareVersion)
     }
 }
 
@@ -49,6 +49,10 @@ public final class SeirenV3MiniDriver: RazerDeviceDriver, @unchecked Sendable {
 
     public init(bus: RazerHIDBus) {
         self.bus = bus
+    }
+
+    public func descriptorPresent(in devices: [DiscoveredRazerDevice]) -> Bool {
+        devices.contains { $0.productID == Self.productID } || bus.isConnected(productID: Self.productID)
     }
 
     // MARK: - Protocol Command Builders (Verified on real Seiren V3 Mini v1.0.4.0)

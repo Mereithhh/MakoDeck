@@ -24,12 +24,19 @@ public enum HuntsmanProfileSlot: UInt8, CaseIterable, Identifiable, Codable, Sen
     public var subtitle: String {
         switch self {
         case .onboardCustom1:  return "当前自定义板载档"
-        case .factoryDefault:  return "2.0mm 标准触发"
+        case .factoryDefault:  return "2.0mm 标准触发 · 灯光只读"
         case .fpsRapidTrigger: return "1.2mm + 快速触发"
         case .analogWASD:      return "模拟摇杆线性移动"
         case .racing:          return "赛车线性油门"
         case .highSensitivity: return "极速超短键程"
         }
+    }
+
+    /// On Huntsman V3 Pro TKL 8KHz (verified on v1.4.0.0), Slot 2 (`Factory Default`) rejects
+    /// `0x0F/0x02` Chroma effect writes (`0x03` FAIL) and ignores volatile `profileId = 0x00`
+    /// overrides in Normal mode. Slots 1 and 3–6 all accept persistent & immediate Chroma writes.
+    public var supportsChromaWrite: Bool {
+        self != .factoryDefault
     }
 }
 
@@ -306,11 +313,14 @@ public final class HuntsmanV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
            let slot = HuntsmanProfileSlot(rawValue: slotByte) {
             snap.activeProfileSlot = slot
         }
-        if let r = try? await send(RazerProtocol25.getChromaBrightness(region: Self.backlightRegion)), r.isSuccess, r.data.count >= 3 {
+        if let r = try? await send(RazerProtocol25.getChromaBrightness(region: Self.backlightRegion, storage: 0x00)), r.isSuccess, r.data.count >= 3 {
             snap.brightness = r.data[2]
         }
-        if let r = try? await send(RazerProtocol25.getChromaEffect(region: 0x00)), r.isSuccess, r.data.count >= 3 {
+        if let r = try? await send(RazerProtocol25.getChromaEffect(region: Self.backlightRegion, storage: 0x00)), r.isSuccess, r.data.count >= 3 {
             snap.chromaEffect = Razer25ChromaEffect(rawValue: r.data[2]) ?? .spectrum
+            if snap.chromaEffect == .wave, r.data.count >= 4, (r.data[3] == 1 || r.data[3] == 2) {
+                snap.waveDirection = r.data[3]
+            }
             if r.data.count >= 9 && r.data[5] >= 1 {
                 snap.primaryColor = MakoRGB(r: r.data[6], g: r.data[7], b: r.data[8])
             }
@@ -413,22 +423,83 @@ public final class HuntsmanV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
         guard r2.isSuccess else { throw MakoHIDError.deviceReturnedError(r2.status) }
     }
 
-    public func setBrightness(_ brightness: UInt8) async throws {
-        _ = try await send(RazerProtocol25.setChromaBrightness(region: Self.backlightRegion, brightness: brightness))
+    /// Reads the keyboard's currently active onboard profile slot (`0x05/0x84`).
+    public func readActiveProfileSlot() async -> HuntsmanProfileSlot {
+        if let r = try? await send(Self.getActiveProfileSlot(), delayUsec: 20_000, logPacket: false),
+           r.isSuccess,
+           let slotByte = r.data.first,
+           let slot = HuntsmanProfileSlot(rawValue: slotByte) {
+            return slot
+        }
+        return .onboardCustom1
     }
 
-    public func applyChromaEffect(_ effect: Razer25ChromaEffect, primary: MakoRGB, secondary: MakoRGB? = nil, random: Bool = false, waveDirection: UInt8 = 1) async throws {
-        let cmd: MakoProtocol.Command
-        switch effect {
-        case .off:       cmd = RazerProtocol25.setChromaOff(region: Self.backlightRegion)
-        case .static:    cmd = RazerProtocol25.setChromaStatic(region: Self.backlightRegion, color: primary)
-        case .breathing: cmd = RazerProtocol25.setChromaBreathing(region: Self.backlightRegion, primary: primary, secondary: secondary, random: random)
-        case .spectrum:  cmd = RazerProtocol25.setChromaSpectrum(region: Self.backlightRegion)
-        case .wave:      cmd = RazerProtocol25.setChromaWave(region: Self.backlightRegion, direction: waveDirection, speed: 0x28)
-        case .reactive:  cmd = RazerProtocol25.setChromaReactive(region: Self.backlightRegion, color: primary)
-        case .starlight: cmd = RazerProtocol25.setChromaStarlight(region: Self.backlightRegion, primary: primary, secondary: secondary, random: random)
+    /// Ensures the active onboard profile slot can accept Chroma effect writes.
+    /// After a firmware upgrade or reset, Huntsman defaults to Slot 2 (`Factory Default`), which
+    /// locks Chroma lighting to Spectrum Cycling in Normal mode; switching to Slot 1 (`Custom Slot 1`)
+    /// restores full lighting control & Chroma Sync without altering other slots.
+    public func ensureWritableChromaSlot() async throws -> HuntsmanProfileSlot {
+        let current = await readActiveProfileSlot()
+        if current.supportsChromaWrite {
+            return current
         }
-        _ = try await send(cmd)
+        let target: HuntsmanProfileSlot = .onboardCustom1
+        let resp = try await send(Self.setActiveProfileSlot(target))
+        guard resp.isSuccess else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+        return target
+    }
+
+    public func setBrightness(_ brightness: UInt8) async throws {
+        let activeSlot = await readActiveProfileSlot()
+        let resp = try await send(RazerProtocol25.setChromaBrightness(region: Self.backlightRegion, brightness: brightness, storage: activeSlot.rawValue))
+        guard resp.isSuccess else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+    }
+
+    @discardableResult
+    public func applyChromaEffect(
+        _ effect: Razer25ChromaEffect,
+        primary: MakoRGB,
+        secondary: MakoRGB? = nil,
+        random: Bool = false,
+        waveDirection: UInt8 = 1,
+        deviceMode: HuntsmanDeviceMode = .normal
+    ) async throws -> HuntsmanProfileSlot {
+        let targetSlot = try await ensureWritableChromaSlot()
+        let storage = targetSlot.rawValue
+        let cmd = Self.buildChromaEffectCommand(effect, primary: primary, secondary: secondary, random: random, waveDirection: waveDirection, storage: storage)
+        let resp = try await send(cmd)
+        guard resp.isSuccess else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+        // In Synapse Driver mode (0x03), also update the volatile live buffer (profileId = 0x00).
+        if deviceMode == .driver {
+            let liveCmd = Self.buildChromaEffectCommand(effect, primary: primary, secondary: secondary, random: random, waveDirection: waveDirection, storage: 0x00)
+            _ = try? await send(liveCmd, logPacket: false)
+        }
+        return targetSlot
+    }
+
+    public static func buildChromaEffectCommand(
+        _ effect: Razer25ChromaEffect,
+        primary: MakoRGB,
+        secondary: MakoRGB? = nil,
+        random: Bool = false,
+        waveDirection: UInt8 = 1,
+        storage: UInt8
+    ) -> MakoProtocol.Command {
+        switch effect {
+        case .off:       return RazerProtocol25.setChromaOff(region: Self.backlightRegion, storage: storage)
+        case .static:    return RazerProtocol25.setChromaStatic(region: Self.backlightRegion, color: primary, storage: storage)
+        case .breathing: return RazerProtocol25.setChromaBreathing(region: Self.backlightRegion, primary: primary, secondary: secondary, random: random, storage: storage)
+        case .spectrum:  return RazerProtocol25.setChromaSpectrum(region: Self.backlightRegion, storage: storage)
+        case .wave:      return RazerProtocol25.setChromaWave(region: Self.backlightRegion, direction: waveDirection, speed: 0x28, storage: storage)
+        case .reactive:  return RazerProtocol25.setChromaReactive(region: Self.backlightRegion, color: primary, storage: storage)
+        case .starlight: return RazerProtocol25.setChromaStarlight(region: Self.backlightRegion, primary: primary, secondary: secondary, random: random, storage: storage)
+        }
     }
 
     public func execute(_ cmd: MakoProtocol.Command) async throws -> MakoProtocol.Response {

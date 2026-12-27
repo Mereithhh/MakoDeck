@@ -6,6 +6,7 @@ public enum RazerDeviceCategory: String, CaseIterable, Codable, Sendable {
     case microphone = "Microphone"
     case keyboard = "Keyboard"
     case mouse = "Mouse"
+    case mousemat = "MouseMat"
     case headset = "Headset"
     case accessory = "Accessory"
 
@@ -15,6 +16,7 @@ public enum RazerDeviceCategory: String, CaseIterable, Codable, Sendable {
         case .microphone: return "麦克风"
         case .keyboard: return "键盘"
         case .mouse: return "鼠标"
+        case .mousemat: return "发光鼠标垫"
         case .headset: return "耳机"
         case .accessory: return "外设"
         }
@@ -26,6 +28,7 @@ public enum RazerDeviceCategory: String, CaseIterable, Codable, Sendable {
         case .microphone: return "mic.fill"
         case .keyboard: return "keyboard.fill"
         case .mouse: return "computermouse.fill"
+        case .mousemat: return "rectangle.inset.filled"
         case .headset: return "headphones"
         case .accessory: return "cpu.fill"
         }
@@ -120,6 +123,7 @@ public struct DiscoveredRazerDevice: Identifiable, Equatable, Sendable {
         if low.contains("seiren") { return .microphone }
         if low.contains("huntsman") || low.contains("blackwidow") || low.contains("deathstalker") { return .keyboard }
         if low.contains("basilisk") || low.contains("viper") || low.contains("deathadder") || low.contains("naga") { return .mouse }
+        if low.contains("firefly") || low.contains("goliathus") || low.contains("strider") { return .mousemat }
         if low.contains("kraken") || low.contains("blackshark") || low.contains("barracuda") { return .headset }
         return .accessory
     }
@@ -193,13 +197,26 @@ public enum RazerDriverRegistry {
         deviceTypeBits: 0
     )
 
+    public static let fireflyV2Pro = RazerDeviceDescriptor(
+        id: "razer-firefly-v2-pro",
+        name: "Razer Firefly V2 Pro",
+        productID: 0x0C08,
+        category: .mousemat,
+        framing: .standardReport0_90,
+        capabilities: [.chromaRGB, .rawInspector],
+        reportID: 0x00,
+        reportLength: 90,
+        deviceTypeBits: 0
+    )
+
     /// Register all built-in drivers here. Community plugins append their descriptor to this list.
     public static let builtInDrivers: [RazerDeviceDescriptor] = [
         makoX,
         seirenV3Mini,
         basiliskV3Pro35K,
         basiliskV3Pro35KDongle,
-        huntsmanV3ProTKL8K
+        huntsmanV3ProTKL8K,
+        fireflyV2Pro
     ]
 
     public static func descriptor(forVendorID vid: Int, productID pid: Int) -> RazerDeviceDescriptor? {

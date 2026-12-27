@@ -5,90 +5,78 @@ struct EqualizerView: View {
     var vm: MakoViewModel
 
     var body: some View {
-        VStack(spacing: 16) {
-            // 1. Hardware EQ Preset Selector + Reset
-            RazerCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        RazerSectionHeader("10 段硬件 DSP 均衡器", subtitle: "实时写入音箱内置 DSP（31Hz – 16kHz，±12 dB）", icon: "slider.vertical.3")
+        VStack(alignment: .leading, spacing: UI.Space.lg) {
+            // 1. 10-Band Hardware DSP EQ
+            ShadcnCard {
+                VStack(alignment: .leading, spacing: UI.Space.lg) {
+                    ShadcnCardHeader(
+                        "10 段硬件 DSP 均衡器",
+                        description: "实时写入音箱内置 DSP（31Hz – 16kHz，±12 dB）"
+                    ) {
                         Button("归零重置") {
                             vm.resetEQFlat()
                         }
-                        .buttonStyle(RazerPillButtonStyle(isActive: false))
+                        .buttonStyle(ShadcnButtonStyle(variant: .outline, size: .sm))
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach(MakoEQPreset.allCases) { preset in
-                            Button {
-                                vm.setEQPreset(preset)
-                            } label: {
-                                Text(preset.displayName)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(RazerPillButtonStyle(isActive: vm.snapshot.eqPreset == preset))
-                        }
-                    }
+                    ShadcnTabs(
+                        tabs: MakoEQPreset.allCases,
+                        selection: Binding(
+                            get: { vm.snapshot.eqPreset },
+                            set: { vm.setEQPreset($0) }
+                        ),
+                        title: { $0.displayName }
+                    )
 
-                    // Glowing Frequency Response Curve Preview
                     eqCurveCanvas
                         .frame(height: 112)
-                        .padding(.top, 4)
 
-                    // 10-Band Interactive Vertical Sliders
                     HStack(spacing: 6) {
                         ForEach(0..<10, id: \.self) { idx in
                             let val = idx < vm.snapshot.eqBands.count ? vm.snapshot.eqBands[idx] : 0
                             VStack(spacing: 6) {
                                 Text(val > 0 ? "+\(val)" : "\(val)")
-                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(val == 0 ? .secondary : RazerTheme.acidGreen)
+                                    .font(UI.FontToken.monoSmall)
+                                    .foregroundStyle(val == 0 ? UI.ColorToken.subtleForeground : UI.ColorToken.primary)
                                     .frame(height: 16)
 
-                                VerticalEQSlider(
+                                VerticalEQFader(
                                     value: Binding(
                                         get: { Double(idx < vm.snapshot.eqBands.count ? vm.snapshot.eqBands[idx] : 0) },
                                         set: { vm.updateEQBand(index: idx, value: Int(round($0))) }
                                     ),
                                     range: -12...12
                                 )
-                                .frame(height: 130)
+                                .frame(height: 126)
 
                                 Text(MakoEQCurveTemplate.frequencyLabels[idx])
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.72))
+                                    .font(UI.FontToken.monoSmall)
+                                    .foregroundStyle(UI.ColorToken.mutedForeground)
                             }
                             .frame(maxWidth: .infinity)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                 }
             }
 
-            // 2. Curated Razer eSports & Acoustic Templates
-            RazerCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    RazerSectionHeader("电竞与声学调音模板", subtitle: "一键写入硬件 Custom 槽位（含雷蛇官方电竞曲线）", icon: "waveform.path.ecg")
+            // 2. Curated Templates
+            ShadcnCard {
+                VStack(alignment: .leading, spacing: UI.Space.md) {
+                    ShadcnCardHeader(
+                        "电竞与声学调音模板",
+                        description: "一键写入硬件自定义均衡器槽位"
+                    )
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: UI.Space.sm), count: 4), spacing: UI.Space.sm) {
                         ForEach(MakoEQCurveTemplate.builtInTemplates) { tpl in
-                            let isCurrent = vm.snapshot.eqBands == tpl.bands
-                            Button {
+                            ShadcnOptionButton(
+                                title: tpl.name,
+                                subtitle: tpl.subtitle,
+                                isSelected: vm.snapshot.eqBands == tpl.bands
+                            ) {
                                 vm.applyEQTemplate(tpl)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(tpl.name)
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(isCurrent ? Color.black : .white)
-                                    Text(tpl.subtitle)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(isCurrent ? Color.black.opacity(0.75) : .secondary)
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: isCurrent, cornerRadius: 10)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -109,21 +97,22 @@ struct EqualizerView: View {
             }
 
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.black.opacity(0.35))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+                RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                    .fill(UI.ColorToken.background)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: UI.Radius.md, style: .continuous)
+                            .strokeBorder(UI.ColorToken.border, lineWidth: 1)
+                    )
 
-                // Grid lines (+12, 0, -12 dB)
                 Path { p in
-                    for frac in [0.15, 0.5, 0.85] {
+                    for frac in [0.18, 0.5, 0.82] {
                         let y = h * frac
                         p.move(to: CGPoint(x: 0, y: y))
                         p.addLine(to: CGPoint(x: w, y: y))
                     }
                 }
-                .stroke(Color.white.opacity(0.07), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .stroke(UI.ColorToken.borderSubtle, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
-                // Smooth area fill
                 Path { p in
                     guard let first = points.first, let last = points.last else { return }
                     p.move(to: CGPoint(x: first.x, y: h * 0.5))
@@ -137,9 +126,8 @@ struct EqualizerView: View {
                     p.addLine(to: CGPoint(x: last.x, y: h * 0.5))
                     p.closeSubpath()
                 }
-                .fill(RazerTheme.acidGreen.opacity(0.16))
+                .fill(UI.ColorToken.primary.opacity(0.12))
 
-                // Glowing curve line
                 Path { p in
                     guard let first = points.first else { return }
                     p.move(to: first)
@@ -150,14 +138,13 @@ struct EqualizerView: View {
                         p.addCurve(to: cur, control1: CGPoint(x: midX, y: prev.y), control2: CGPoint(x: midX, y: cur.y))
                     }
                 }
-                .stroke(RazerTheme.acidGreen, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                .shadow(color: RazerTheme.acidGreen.opacity(0.75), radius: 6)
+                .stroke(UI.ColorToken.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
-                // Control nodes
                 ForEach(0..<points.count, id: \.self) { i in
                     Circle()
-                        .fill(RazerTheme.acidGreen)
+                        .fill(UI.ColorToken.foreground)
                         .frame(width: 6, height: 6)
+                        .overlay(Circle().strokeBorder(UI.ColorToken.primary, lineWidth: 1.5))
                         .position(points[i])
                 }
             }
@@ -165,7 +152,7 @@ struct EqualizerView: View {
     }
 }
 
-private struct VerticalEQSlider: View {
+private struct VerticalEQFader: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
 
@@ -178,37 +165,29 @@ private struct VerticalEQSlider: View {
             let midY = h * 0.5
 
             ZStack {
-                // Track
                 Capsule()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(width: 5)
+                    .fill(UI.ColorToken.secondary)
+                    .frame(width: 4)
 
-                // Active bar from center 0dB to knob
                 Capsule()
-                    .fill(RazerTheme.acidGreen)
-                    .frame(width: 5, height: abs(knobY - midY))
+                    .fill(UI.ColorToken.primary)
+                    .frame(width: 4, height: abs(knobY - midY))
                     .position(x: geo.size.width * 0.5, y: (knobY + midY) * 0.5)
-                    .shadow(color: RazerTheme.acidGreen.opacity(0.6), radius: 4)
 
-                // Thumb
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 18, height: 10)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(RazerTheme.acidGreen, lineWidth: 1.5)
-                    )
-                    .shadow(color: RazerTheme.acidGreen.opacity(0.65), radius: 5)
+                Circle()
+                    .fill(UI.ColorToken.foreground)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(UI.ColorToken.primary, lineWidth: 1.5))
                     .position(x: geo.size.width * 0.5, y: knobY)
             }
             .contentShape(Rectangle())
+            .pointerCursor()
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
                         let clampedY = max(0, min(h, drag.location.y))
                         let ratio = 1.0 - (clampedY / h)
-                        let newVal = range.lowerBound + ratio * span
-                        value = round(newVal)
+                        value = round(range.lowerBound + ratio * span)
                     }
             )
         }

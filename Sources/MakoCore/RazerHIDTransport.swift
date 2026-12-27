@@ -128,8 +128,10 @@ public final class RazerHIDBus: @unchecked Sendable {
             IOHIDDeviceClose(existing.device, IOOptionBits(kIOHIDOptionsTypeNone))
         }
 
-        // Open supported control interfaces immediately; for non-control/unsupported devices keep non-exclusive info only.
-        if desc != nil || maxFeat >= 64 {
+        // Open only Protocol 4.0 devices managed directly by RazerHIDBus (exclude Mako X owned by MakoHIDClient
+        // and Protocol 2.5 devices owned by RazerUSB90Client to avoid redundant IOHIDDevice handles).
+        let managedByBus = (pid != MakoProtocol.productID) && ((desc?.framing == .audioReport7_64) || (desc == nil && maxFeat >= 64))
+        if managedByBus {
             _ = IOHIDDeviceOpen(dev, IOOptionBits(kIOHIDOptionsTypeNone))
         }
 

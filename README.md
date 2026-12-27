@@ -11,12 +11,12 @@
 
 - **Zero Account / Ultra-Lightweight**：不强制登录 Razer ID，无臃肿后台进程，纯原生 Swift `@Observable` + `IOKit` + `CoreAudio`；实测 **0.0% 空载 CPU、2.1 MB `.app` / 1.5 MB DMG**。
 - **Zero-Permission USB Control**：通过 `IOUSBDeviceInterface` Control EP0 与 `IOHIDManager` 直连硬件，鼠标/键盘/音箱/麦克风均无需 root 或关闭 SIP。
-- **Unified Full-Desk Chroma Sync**：一个面板同时同步音箱、键盘、鼠标的亮度、灯效与一键全桌面氛围主题。
+- **Unified Full-Desk Chroma Sync**：一个面板同时同步音箱、键盘、鼠标与发光鼠标垫的亮度、灯效与一键全桌面氛围主题。
 - **Pluggable Multi-Device Architecture**：统一 `VID 0x1532` 热插拔总线与 `RazerDeviceDriver` 插件注册表，欢迎社区按模板轻松扩展更多雷蛇设备。
 
 ---
 
-## Supported Devices / 已内置完整驱动（4 款主力设备）
+## Supported Devices / 已内置完整驱动（5 款主力设备）
 
 ### 1. Razer Mako X (`0x1532:0x05AD` · Desktop 2.0 Speaker)
 - **Firmware Auto-Sleep Fix**：直接写硬件寄存器 `0x07/0x08` 与 `0x07/0x03`，持久关闭 15 分钟自动休眠；另配可选 `-88 dBFS` 静默音频保活引擎。
@@ -40,6 +40,10 @@
 ### 4. Razer Seiren V3 Mini (`0x1532:0x056A` · USB Condenser Microphone)
 - **Hardware Tap-to-Mute Bidirectional Sync (`0x08/0x88`, `0x08/0x08`)**：与麦克风顶部静音键和红/绿指示灯双向实时同步。
 - **Studio Sample Rate (`44.1 / 48 / 96 kHz`) & Gain + Live 24-Segment VU Meter**：原生 CoreAudio 切换 96kHz 录音室采样率、增益滑块与按需实时电平表。
+
+### 5. Razer Firefly V2 Pro (`0x1532:0x0C08` · Illuminated Gaming Mouse Mat)
+- **Full-Surface Hardware Chroma RGB (`0x0F/0x84`, `0x0F/0x04`, `0x0F/0x02`)**：Region `0x05` 亮度读写、6 套硬件内置灯效（关闭 / 静态纯色 / 呼吸 / 光谱循环 / 双向波浪 / 星光闪烁）与全桌面统一同步。
+- **17-LED Per-Zone Custom Studio & Real-Time Flow Engine (`0x0F/0x03`)**：支持 17 颗边缘灯珠逐灯自定义、6 套多色渐变预设及 5 种 15fps 实时流光动画。
 
 ---
 

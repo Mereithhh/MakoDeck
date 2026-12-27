@@ -114,6 +114,7 @@ public final class BasiliskV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
         switch hz {
         case 1000: code = 0x01
         case 500:  code = 0x02
+        case 250:  code = 0x04
         case 125:  code = 0x08
         default:   code = 0x01
         }
@@ -175,7 +176,8 @@ public final class BasiliskV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
     }
 
     public static func getDPIStages() -> MakoProtocol.Command {
-        MakoProtocol.Command(name: "Get DPI Stages", dataSize: 26, commandClass: 0x04, commandID: 0x86, args: [0x01])
+        // 3 header bytes + 5 stages * 7 bytes = 38 bytes (0x26)
+        MakoProtocol.Command(name: "Get DPI Stages", dataSize: 0x26, commandClass: 0x04, commandID: 0x86, args: [0x01])
     }
 
     public static func setDPIStages(activeStage: Int, stages: [Int]) -> MakoProtocol.Command {
@@ -239,7 +241,31 @@ public final class BasiliskV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
 
     private func send(_ cmd: MakoProtocol.Command, logPacket: Bool = true) async throws -> MakoProtocol.Response {
         guard let pid = activePID() else { throw MakoHIDError.deviceNotConnected }
-        return try await usb.send(deviceLabel: "Basilisk V3 Pro", productID: pid, interfaceIndex: Self.controlInterface, command: cmd, logPacket: logPacket)
+        let label = pid == Self.donglePID ? "Basilisk V3 Pro (2.4G)" : "Basilisk V3 Pro"
+        let delay: UInt32 = pid == Self.donglePID ? 45_000 : 32_000
+        return try await usb.send(
+            deviceLabel: label,
+            productID: pid,
+            interfaceIndex: Self.controlInterface,
+            command: cmd,
+            delayUsec: delay,
+            logPacket: logPacket
+        )
+    }
+
+    public func readBatteryAndChargingOnly() async -> (percent: Int, isCharging: Bool)? {
+        guard activePID() != nil else { return nil }
+        guard let battResp = try? await send(Self.getBatteryLevel(), logPacket: false),
+              battResp.isSuccess, battResp.data.count >= 2 else {
+            return nil
+        }
+        let pct = Int(round(Double(battResp.data[1]) / 255.0 * 100.0))
+        var charging = false
+        if let chgResp = try? await send(Self.getChargingStatus(), logPacket: false),
+           chgResp.isSuccess, chgResp.data.count >= 2 {
+            charging = chgResp.data[1] != 0
+        }
+        return (pct, charging)
     }
 
     public func readSnapshot() async -> BasiliskV3ProSnapshot {

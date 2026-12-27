@@ -5,10 +5,11 @@ import ServiceManagement
 import MakoCore
 
 enum MakoNavTab: String, CaseIterable, Identifiable {
-    case chromaSync = "全桌面 Chroma 同步"
-    case makoSpeaker = "Mako X 音箱"
-    case huntsmanKeyboard = "Huntsman V3 Pro 8K"
-    case basiliskMouse = "Basilisk V3 Pro 35K"
+    case chromaSync = "Chroma 同步"
+    case makoSpeaker = "Mako X"
+    case huntsmanKeyboard = "Huntsman V3 Pro"
+    case basiliskMouse = "Basilisk V3 Pro"
+    case fireflyMouseMat = "Firefly V2 Pro"
     case seirenMic = "Seiren V3 Mini"
     case deviceHub = "设备与插件"
     case inspector = "HID 调试台"
@@ -21,6 +22,7 @@ enum MakoNavTab: String, CaseIterable, Identifiable {
         case .makoSpeaker: return "hifispeaker.2.fill"
         case .huntsmanKeyboard: return "keyboard.fill"
         case .basiliskMouse: return "computermouse.fill"
+        case .fireflyMouseMat: return "rectangle.inset.filled"
         case .seirenMic: return "mic.fill"
         case .deviceHub: return "puzzlepiece.extension.fill"
         case .inspector: return "terminal"
@@ -133,7 +135,7 @@ struct FullDeskTheme: Identifiable {
         FullDeskTheme(
             id: "spectrum_full",
             name: "Chroma 全光谱",
-            subtitle: "三设备同步彩虹循环",
+            subtitle: "全桌面同步彩虹循环",
             primary: .razerGreen,
             secondary: .cyberCyan,
             makoZones: Array(repeating: .razerGreen, count: 10),
@@ -186,16 +188,20 @@ final class MakoViewModel {
     var discoveredDevices: [DiscoveredRazerDevice] = []
     var inspectorTargetPID: Int = MakoProtocol.productID
 
-    // Unified Chroma Sync State
+    // Unified Chroma Sync & Spatial Desk Topology State
     var syncIncludeMako: Bool = true
     var syncIncludeHuntsman: Bool = true
     var syncIncludeBasilisk: Bool = true
+    var syncIncludeFirefly: Bool = true
     var syncMasterBrightness: UInt8 = 204
     var syncEffect: UnifiedChromaEffect = .spectrum
     var syncPrimaryColor: MakoRGB = .razerGreen
     var syncSecondaryColor: MakoRGB = .cyberCyan
     var syncBreathingRandom: Bool = false
+    var deskLayout: DeskSpatialLayout = DeskSpatialLayout()
+    @ObservationIgnored private var activeSpatialThemeID: String?
     @ObservationIgnored private var lastNonZeroMasterBrightness: UInt8 = 204
+    @ObservationIgnored private static let deskLayoutStorageKey = "makodeck.deskSpatialLayout.v1"
 
     // Device 1: Razer Mako X (Speaker)
     var snapshot: MakoDeviceSnapshot = .init()
@@ -226,20 +232,59 @@ final class MakoViewModel {
     var huntsmanSelectedAnalogTuning: HuntsmanAnalogKeyTuning?
     var huntsmanKeymapLoading: Bool = false
 
+    // Device 5: Razer Firefly V2 Pro (Illuminated Mouse Mat)
+    var firefly: FireflyV2ProSnapshot = .init()
+    var fireflySelectedLEDIndex: Int = 0
+    var fireflySoftwareEffect: MakoSoftwareChromaEffect = .none
+    var fireflyPreviewLEDs: [MakoRGB] = Array(repeating: .razerGreen, count: FireflyV2ProDriver.ledCount)
+    @ObservationIgnored private var fireflyLastNonZeroBrightness: UInt8 = 204
+
     // System & Inspector
     var launchAtLogin: Bool = false
     var packetLogs: [MakoPacketLogEntry] = []
 
+    // Cloud Firmware Update Center (Read-Only Official Manifest Check)
+    var firmwareStatuses: [Int: DeviceFirmwareStatus] = [:]
+    var isCheckingFirmware: Bool = false
+    var lastFirmwareCheckAt: Date?
+    var localMacOSFWSDKPath: String? = FirmwareUpdateService.detectLocalMacOSFWSDKPath()
+
+    var availableFirmwareUpdateCount: Int {
+        firmwareStatuses.values.filter { $0.state.hasActionableUpdate }.count
+    }
+
+    var orderedFirmwareStatuses: [DeviceFirmwareStatus] {
+        let order = [
+            HuntsmanV3ProDriver.productID,
+            SeirenV3MiniDriver.productID,
+            BasiliskV3ProDriver.wiredPID,
+            MakoProtocol.productID,
+            FireflyV2ProDriver.productID
+        ]
+        return order.compactMap { firmwareStatuses[$0] }
+    }
+
+    func firmwareStatus(for manifestPID: Int) -> DeviceFirmwareStatus? {
+        firmwareStatuses[manifestPID]
+    }
+
     @ObservationIgnored let client = MakoHIDClient()
     @ObservationIgnored let razerBus = RazerHIDBus()
     @ObservationIgnored let usb90 = RazerUSB90Client()
+    @ObservationIgnored private let firmwareService = FirmwareUpdateService()
     @ObservationIgnored private lazy var seirenDriver = SeirenV3MiniDriver(bus: razerBus)
     @ObservationIgnored private lazy var basiliskDriver = BasiliskV3ProDriver(usb: usb90)
     @ObservationIgnored private lazy var huntsmanDriver = HuntsmanV3ProDriver(usb: usb90)
+    @ObservationIgnored private lazy var fireflyDriver = FireflyV2ProDriver(usb: usb90)
     @ObservationIgnored private let keepAliveEngine = KeepAliveEngine()
     @ObservationIgnored private let micMonitor = MicLevelMonitor()
     @ObservationIgnored private var animationTask: Task<Void, Never>?
+    @ObservationIgnored private var fireflyAnimationTask: Task<Void, Never>?
+    @ObservationIgnored private var spatialFlowTask: Task<Void, Never>?
+    @ObservationIgnored private var unifiedSyncTask: Task<Void, Never>?
     @ObservationIgnored private var seirenPollTask: Task<Void, Never>?
+    @ObservationIgnored private var basiliskBatteryPollTask: Task<Void, Never>?
+    @ObservationIgnored private var hasCompletedInitialAttach: Bool = false
     @ObservationIgnored private var throttledTasks: [String: Task<Void, Never>] = [:]
 
     static let smartScenes: [MakoSmartScene] = [
@@ -248,7 +293,7 @@ final class MakoViewModel {
             title: "电竞满血",
             subtitle: "Game EQ · 8KHz 键盘 · 酸绿全桌面",
             icon: "gamecontroller.fill",
-            accent: RazerTheme.acidGreen,
+            accent: UI.ColorToken.primary,
             autoSleep: false,
             eqPreset: .game,
             customBands: nil,
@@ -262,7 +307,7 @@ final class MakoViewModel {
             title: "Hi-Fi 音乐",
             subtitle: "Music EQ · 极光流彩 · 80% 亮度",
             icon: "music.note",
-            accent: RazerTheme.cyberCyan,
+            accent: UI.ColorToken.info,
             autoSleep: false,
             eqPreset: .music,
             customBands: nil,
@@ -302,23 +347,57 @@ final class MakoViewModel {
     ]
 
     var connectedRGBCount: Int {
-        (snapshot.isConnected ? 1 : 0) + (huntsman.isConnected ? 1 : 0) + (basilisk.isConnected ? 1 : 0)
+        (snapshot.isConnected ? 1 : 0)
+            + (huntsman.isConnected ? 1 : 0)
+            + (basilisk.isConnected ? 1 : 0)
+            + (firefly.isConnected ? 1 : 0)
     }
 
     init() {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        if let saved = UserDefaults.standard.data(forKey: Self.deskLayoutStorageKey),
+           let decoded = try? JSONDecoder().decode(DeskSpatialLayout.self, from: saved) {
+            deskLayout = decoded
+        }
+        if let rawTab = ProcessInfo.processInfo.environment["MAKODECK_TAB"] {
+            switch rawTab {
+            case "chromaSync": selectedTab = .chromaSync
+            case "makoSpeaker": selectedTab = .makoSpeaker
+            case "huntsmanKeyboard": selectedTab = .huntsmanKeyboard
+            case "basiliskMouse": selectedTab = .basiliskMouse
+            case "fireflyMouseMat": selectedTab = .fireflyMouseMat
+            case "seirenMic": selectedTab = .seirenMic
+            case "deviceHub": selectedTab = .deviceHub
+            case "inspector": selectedTab = .inspector
+            default: break
+            }
+        }
+        if let rawSub = ProcessInfo.processInfo.environment["MAKODECK_MAKO_SUBTAB"] {
+            switch rawSub {
+            case "overview": makoSpeakerSubTab = .overview
+            case "chroma": makoSpeakerSubTab = .chroma
+            case "equalizer": makoSpeakerSubTab = .equalizer
+            case "power": makoSpeakerSubTab = .power
+            default: break
+            }
+        }
         setupCallbacks()
         client.startMonitoring()
         razerBus.startMonitoring()
         refreshMacAudio()
         updatePreviewTickerState()
         startSeirenHardwareSync()
+        startBasiliskWirelessBatterySync()
         Task { await refreshAll() }
     }
 
     deinit {
+        unifiedSyncTask?.cancel()
+        spatialFlowTask?.cancel()
         animationTask?.cancel()
+        fireflyAnimationTask?.cancel()
         seirenPollTask?.cancel()
+        basiliskBatteryPollTask?.cancel()
         keepAliveEngine.stop()
         micMonitor.stop()
         client.stopMonitoring()
@@ -329,11 +408,15 @@ final class MakoViewModel {
         client.onConnectionChanged = { [weak self] connected in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let wasInitial = !self.hasCompletedInitialAttach
+                self.hasCompletedInitialAttach = true
                 self.snapshot.isConnected = connected
                 self.refreshMacAudio()
                 if connected {
                     await self.refreshMako()
-                    self.flashStatus("已连接 Razer Mako X")
+                    if !wasInitial {
+                        self.flashStatus("已连接 Razer Mako X")
+                    }
                 } else {
                     self.stopSoftwareAnimation()
                     self.flashStatus("Razer Mako X USB 已断开")
@@ -361,6 +444,7 @@ final class MakoViewModel {
                 await self.refreshSeiren()
                 await self.refreshBasilisk()
                 await self.refreshHuntsman()
+                await self.refreshFirefly()
             }
         }
 
@@ -381,20 +465,138 @@ final class MakoViewModel {
         defer { isBusy = false }
         refreshMacAudio()
         discoveredDevices = razerBus.currentDevices()
-        await refreshMako()
-        await refreshSeiren()
-        await refreshBasilisk()
-        await refreshHuntsman()
+
+        // Immediately reflect USB presence so all 5 devices show online on frame 1 instead of waiting for sequential reads.
+        if client.isConnected { snapshot.isConnected = true }
+        if seirenDriver.descriptorPresent(in: discoveredDevices) { seiren.isConnected = true }
+        if let pid = basiliskDriver.activePID() {
+            basilisk.isConnected = true
+            basilisk.activeProductID = pid
+            basilisk.isWirelessDongle = (pid == BasiliskV3ProDriver.donglePID)
+        }
+        if huntsmanDriver.isConnected { huntsman.isConnected = true }
+        if fireflyDriver.isConnected { firefly.isConnected = true }
+
+        async let makoTask: Void = refreshMako()
+        async let seirenTask: Void = refreshSeiren()
+        // USB90 shares one serial queue; prioritize active tab's device first so it hydrates immediately.
+        switch selectedTab {
+        case .huntsmanKeyboard:
+            huntsman = await huntsmanDriver.readSnapshot()
+            await refreshFirefly()
+            await refreshBasilisk()
+        case .basiliskMouse:
+            await refreshBasilisk()
+            await refreshFirefly()
+            huntsman = await huntsmanDriver.readSnapshot()
+        default:
+            await refreshFirefly()
+            await refreshBasilisk()
+            huntsman = await huntsmanDriver.readSnapshot()
+        }
+        _ = await (makoTask, seirenTask)
+
+        // Start cloud firmware check immediately once firmware versions are read (before slower Huntsman keymap read).
+        if lastFirmwareCheckAt == nil {
+            Task { [weak self] in
+                await self?.checkFirmwareUpdates(silent: true)
+            }
+        }
+
+        if huntsman.isConnected {
+            await refreshHuntsmanKeymap()
+        }
+    }
+
+    func checkFirmwareUpdates(silent: Bool = false) async {
+        guard !isCheckingFirmware else { return }
+        isCheckingFirmware = true
+        defer { isCheckingFirmware = false }
+
+        localMacOSFWSDKPath = FirmwareUpdateService.detectLocalMacOSFWSDKPath()
+
+        var targets: [DeviceFirmwareTarget] = []
+        if huntsman.isConnected {
+            targets.append(DeviceFirmwareTarget(
+                manifestPID: HuntsmanV3ProDriver.productID,
+                deviceName: "Razer Huntsman V3 Pro TKL 8KHz",
+                currentVersion: huntsman.firmwareVersion
+            ))
+        }
+        if seiren.isConnected {
+            targets.append(DeviceFirmwareTarget(
+                manifestPID: SeirenV3MiniDriver.productID,
+                deviceName: "Razer Seiren V3 Mini",
+                currentVersion: seiren.firmwareVersion
+            ))
+        }
+        if basilisk.isConnected {
+            targets.append(DeviceFirmwareTarget(
+                manifestPID: BasiliskV3ProDriver.wiredPID,
+                activePID: basilisk.activeProductID,
+                deviceName: basilisk.isWirelessDongle ? "Razer Basilisk V3 Pro 35K (2.4G)" : "Razer Basilisk V3 Pro 35K",
+                currentVersion: basilisk.firmwareVersion
+            ))
+        }
+        if snapshot.isConnected {
+            targets.append(DeviceFirmwareTarget(
+                manifestPID: MakoProtocol.productID,
+                deviceName: "Razer Mako X",
+                currentVersion: snapshot.firmwareVersion
+            ))
+        }
+        if firefly.isConnected {
+            targets.append(DeviceFirmwareTarget(
+                manifestPID: FireflyV2ProDriver.productID,
+                deviceName: "Razer Firefly V2 Pro",
+                currentVersion: firefly.firmwareVersion
+            ))
+        }
+
+        guard !targets.isEmpty else { return }
+
+        var connectedPIDs = Set(discoveredDevices.map(\.productID))
+        if snapshot.isConnected { connectedPIDs.insert(MakoProtocol.productID) }
+        if basilisk.isConnected { connectedPIDs.insert(basilisk.activeProductID) }
+
+        let results = await firmwareService.checkAll(targets: targets, connectedPIDs: connectedPIDs)
+        firmwareStatuses = results
+        lastFirmwareCheckAt = Date()
+
+        if !silent {
+            let count = availableFirmwareUpdateCount
+            if count > 0 {
+                flashStatus("固件检测完成：发现 \(count) 台设备有较新官方固件")
+            } else {
+                flashStatus("固件检测完成：已连接的设备均无需更新")
+            }
+        }
+    }
+
+    func openFirmwareGuide(for status: DeviceFirmwareStatus) {
+        guard let url = status.guideURL else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func refreshMako() async {
         do {
-            let snap = try await client.readFullSnapshot()
-            snapshot = snap
-            if snap.chroma.brightness > 0 { lastNonZeroBrightness = snap.chroma.brightness }
-            updatePreviewTickerState()
+            let existingZones = snapshot.chroma.zones
+            var snap = try await client.readFullSnapshot()
+            if !snap.isConnected && client.isConnected {
+                snap.isConnected = true
+            }
+            if snap.isConnected {
+                snap.chroma.zones = existingZones
+                snapshot = snap
+                if snap.chroma.brightness > 0 { lastNonZeroBrightness = snap.chroma.brightness }
+                updatePreviewTickerState()
+            } else if !client.isConnected {
+                snapshot.isConnected = false
+            }
         } catch {
-            // Device may simply be unplugged
+            if client.isConnected {
+                snapshot.isConnected = true
+            }
         }
     }
 
@@ -414,6 +616,18 @@ final class MakoViewModel {
         }
     }
 
+    func refreshFirefly() async {
+        let existingZones = firefly.ledZones
+        var snap = await fireflyDriver.readSnapshot()
+        snap.ledZones = existingZones
+        firefly = snap
+        if snap.brightness > 0 { fireflyLastNonZeroBrightness = snap.brightness }
+        if !snap.isConnected {
+            stopFireflySoftwareAnimation()
+        }
+        syncFireflyPreviewFromHardware()
+    }
+
     func refreshMacAudio() {
         macOutputs = CoreAudioBridge.listOutputDevices()
         let defOut = CoreAudioBridge.defaultOutputDeviceID()
@@ -424,28 +638,152 @@ final class MakoViewModel {
         macInputs = CoreAudioBridge.listInputDevices()
     }
 
-    // MARK: - UNIFIED CHROMA SYNC ENGINE (Mako X + Huntsman V3 Pro + Basilisk V3 Pro)
+    // MARK: - UNIFIED CHROMA SYNC & SPATIAL DESK TOPOLOGY ENGINE
+
+    private func persistDeskLayout() {
+        if let data = try? JSONEncoder().encode(deskLayout) {
+            UserDefaults.standard.set(data, forKey: Self.deskLayoutStorageKey)
+        }
+    }
+
+    func applyDeskLayoutPreset(_ preset: DeskLayoutPreset) {
+        deskLayout.applyPreset(preset)
+        persistDeskLayout()
+        resyncAfterLayoutChange(reason: "桌面布局已设为「\(preset.displayName)」")
+    }
+
+    func moveDeskSlot(_ slot: DeskSpatialSlot, offset: Int) {
+        deskLayout.moveSlot(slot, offset: offset)
+        persistDeskLayout()
+        resyncAfterLayoutChange(reason: "已更新「\(slot.title)」摆放位置")
+    }
+
+    func setDeskWaveDirection(_ direction: DeskWaveDirection) {
+        deskLayout.waveDirection = direction
+        huntsman.waveDirection = direction.rawValue
+        firefly.waveDirection = direction.rawValue
+        persistDeskLayout()
+        resyncAfterLayoutChange(reason: "全桌面流向：\(direction.displayName)")
+    }
+
+    private func resyncAfterLayoutChange(reason: String) {
+        if let themeID = activeSpatialThemeID,
+           let theme = FullDeskTheme.presets.first(where: { $0.id == themeID }) {
+            applyFullDeskTheme(theme)
+        } else {
+            applyUnifiedEffect(syncEffect)
+            flashStatus(reason)
+        }
+    }
+
+    func previewColor(for slot: DeskSpatialSlot) -> Color {
+        if syncEffect == .off || syncMasterBrightness == 0 {
+            return Color.white.opacity(0.14)
+        }
+        if let themeID = activeSpatialThemeID,
+           let theme = FullDeskTheme.presets.first(where: { $0.id == themeID }) {
+            let x = deskLayout.xCenter(for: slot)
+            return DeskSpatialLayout.sampleGradient(
+                theme.makoZones,
+                at: x,
+                reversed: deskLayout.waveDirection == .rightToLeft
+            ).swiftUIColor
+        }
+        switch syncEffect {
+        case .off:
+            return Color.white.opacity(0.14)
+        case .static:
+            return syncPrimaryColor.swiftUIColor
+        case .breathing:
+            let x = deskLayout.xCenter(for: slot)
+            let sec = syncBreathingRandom ? MakoRGB.cyberCyan : syncSecondaryColor
+            return DeskSpatialLayout.sampleGradient([syncPrimaryColor, sec], at: x).swiftUIColor
+        case .spectrum, .wave:
+            let x = deskLayout.xCenter(for: slot)
+            return DeskSpatialLayout.sampleSpatialWave(
+                isPulse: false,
+                primary: syncPrimaryColor,
+                x: x,
+                time: 0,
+                direction: deskLayout.waveDirection
+            ).swiftUIColor
+        case .razerPulse:
+            return UI.ColorToken.primary
+        }
+    }
+
+    private func makoOnlineForSync() -> Bool {
+        if client.isConnected {
+            if !snapshot.isConnected { snapshot.isConnected = true }
+            return true
+        }
+        return snapshot.isConnected
+    }
+
+    private func huntsmanOnlineForSync() -> Bool {
+        if huntsmanDriver.isConnected {
+            if !huntsman.isConnected { huntsman.isConnected = true }
+            return true
+        }
+        return huntsman.isConnected
+    }
+
+    private func basiliskOnlineForSync() -> Bool {
+        if let pid = basiliskDriver.activePID() {
+            if !basilisk.isConnected {
+                basilisk.isConnected = true
+                basilisk.activeProductID = pid
+            }
+            return true
+        }
+        return basilisk.isConnected
+    }
+
+    private func fireflyOnlineForSync() -> Bool {
+        if fireflyDriver.isConnected {
+            if !firefly.isConnected { firefly.isConnected = true }
+            return true
+        }
+        return firefly.isConnected
+    }
 
     func setUnifiedBrightness(_ value: UInt8) {
         syncMasterBrightness = value
         if value > 0 { lastNonZeroMasterBrightness = value }
-        if syncIncludeMako && snapshot.isConnected { snapshot.chroma.brightness = value }
-        if syncIncludeHuntsman && huntsman.isConnected { huntsman.brightness = value }
-        if syncIncludeBasilisk && basilisk.isConnected {
+        let makoReady = syncIncludeMako && makoOnlineForSync()
+        let huntsmanReady = syncIncludeHuntsman && huntsmanOnlineForSync()
+        let basiliskReady = syncIncludeBasilisk && basiliskOnlineForSync()
+        let fireflyReady = syncIncludeFirefly && fireflyOnlineForSync()
+
+        if makoReady {
+            snapshot.chroma.brightness = value
+            if value > 0 { lastNonZeroBrightness = value }
+        }
+        if huntsmanReady { huntsman.brightness = value }
+        if basiliskReady {
             basilisk.brightnessScroll = value
             basilisk.brightnessLogo = value
             basilisk.brightnessUnderglow = value
         }
+        if fireflyReady {
+            firefly.brightness = value
+            if value > 0 { fireflyLastNonZeroBrightness = value }
+            syncFireflyPreviewFromHardware()
+        }
+        updatePreviewTickerState()
 
         scheduleThrottled(key: "syncBrightness", delayMs: 55) {
-            if self.syncIncludeMako && self.snapshot.isConnected {
+            if self.syncIncludeMako && self.makoOnlineForSync() {
                 _ = try? await self.client.send(MakoProtocol.setChromaBrightness(value))
             }
-            if self.syncIncludeHuntsman && self.huntsman.isConnected {
+            if self.syncIncludeHuntsman && self.huntsmanOnlineForSync() {
                 try? await self.huntsmanDriver.setBrightness(value)
             }
-            if self.syncIncludeBasilisk && self.basilisk.isConnected {
+            if self.syncIncludeBasilisk && self.basiliskOnlineForSync() {
                 try? await self.basiliskDriver.setAllRegionsBrightness(value)
+            }
+            if self.syncIncludeFirefly && self.fireflyOnlineForSync() {
+                try? await self.fireflyDriver.setBrightness(value)
             }
         }
     }
@@ -453,94 +791,64 @@ final class MakoViewModel {
     func toggleAllDeskLights() {
         if syncMasterBrightness > 0 && syncEffect != .off {
             lastNonZeroMasterBrightness = syncMasterBrightness
-            setUnifiedBrightness(0)
-            flashStatus("全桌面雷蛇灯光已熄灭")
+            syncMasterBrightness = 0
+            executeUnifiedSync(
+                effect: .off,
+                targetBrightness: 0,
+                makoCustomZones: nil,
+                fireflyCustomZones: nil,
+                statusLabel: "全桌面雷蛇灯光已熄灭"
+            )
         } else {
             let target = lastNonZeroMasterBrightness > 15 ? lastNonZeroMasterBrightness : 204
-            if syncEffect == .off {
-                applyUnifiedEffect(.spectrum)
-            }
-            setUnifiedBrightness(target)
-            flashStatus("全桌面雷蛇灯光已点亮 (\(Int(round(Double(target) / 255.0 * 100)))%)")
+            syncMasterBrightness = target
+            let nextEffect: UnifiedChromaEffect = (syncEffect == .off) ? .spectrum : syncEffect
+            executeUnifiedSync(
+                effect: nextEffect,
+                targetBrightness: target,
+                makoCustomZones: nil,
+                fireflyCustomZones: nil,
+                statusLabel: "全桌面灯光已点亮 (\(Int(round(Double(target) / 255.0 * 100)))%)"
+            )
+        }
+    }
+
+    func syncAllNow() {
+        applyUnifiedEffect(syncEffect)
+    }
+
+    func applyUnifiedColorUpdateThrottled() {
+        throttledTasks["syncColor"]?.cancel()
+        throttledTasks["syncColor"] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.applyUnifiedEffect(self.syncEffect)
         }
     }
 
     func applyUnifiedEffect(_ effect: UnifiedChromaEffect) {
+        activeSpatialThemeID = nil
         syncEffect = effect
-        let primary = syncPrimaryColor
-        let secondary = syncBreathingRandom ? nil : syncSecondaryColor
-        let random = syncBreathingRandom
-
-        runHardwareTask(statusOK: "全设备光效已同步：\(effect.displayName)") {
-            // 1. Mako X Speaker
-            if self.syncIncludeMako && self.snapshot.isConnected {
-                self.snapshot.chroma.primaryColor = primary
-                self.snapshot.chroma.secondaryColor = self.syncSecondaryColor
-                self.snapshot.chroma.breathingRandom = random
-                switch effect {
-                case .off:
-                    self.stopSoftwareAnimation()
-                    self.snapshot.chroma.mode = .off
-                    _ = try? await self.client.send(MakoProtocol.setChromaOff())
-                case .static:
-                    self.stopSoftwareAnimation()
-                    self.snapshot.chroma.mode = .static
-                    _ = try? await self.client.send(MakoProtocol.setChromaStatic(color: primary))
-                case .breathing:
-                    self.stopSoftwareAnimation()
-                    self.snapshot.chroma.mode = .breathing
-                    _ = try? await self.client.send(MakoProtocol.setChromaBreathing(primary: primary, secondary: secondary, random: random))
-                case .spectrum:
-                    self.stopSoftwareAnimation()
-                    self.snapshot.chroma.mode = .spectrum
-                    _ = try? await self.client.send(MakoProtocol.setChromaSpectrum())
-                case .wave:
-                    self.setSoftwareEffect(.neonWave)
-                case .razerPulse:
-                    self.setSoftwareEffect(.razerPulse)
-                }
-            }
-
-            // 2. Huntsman V3 Pro TKL 8KHz Keyboard
-            if self.syncIncludeHuntsman && self.huntsman.isConnected {
-                self.huntsman.primaryColor = primary
-                let kbFx: Razer25ChromaEffect = {
-                    switch effect {
-                    case .off: return .off
-                    case .static: return .static
-                    case .breathing: return .breathing
-                    case .spectrum: return .spectrum
-                    case .wave: return .wave
-                    case .razerPulse: return .breathing
-                    }
-                }()
-                self.huntsman.chromaEffect = kbFx
-                let kbPrimary = effect == .razerPulse ? MakoRGB.razerGreen : primary
-                let kbSec = effect == .razerPulse ? nil : secondary
-                let kbRand = effect == .razerPulse ? false : random
-                try? await self.huntsmanDriver.applyChromaEffect(kbFx, primary: kbPrimary, secondary: kbSec, random: kbRand, waveDirection: self.huntsman.waveDirection)
-            }
-
-            // 3. Basilisk V3 Pro 35K Mouse
-            if self.syncIncludeBasilisk && self.basilisk.isConnected {
-                self.basilisk.primaryColor = primary
-                let msFx: Razer25ChromaEffect = {
-                    switch effect {
-                    case .off: return .off
-                    case .static: return .static
-                    case .breathing: return .breathing
-                    case .spectrum: return .spectrum
-                    case .wave: return .wave
-                    case .razerPulse: return .breathing
-                    }
-                }()
-                self.basilisk.chromaEffect = msFx
-                let msPrimary = effect == .razerPulse ? MakoRGB.razerGreen : primary
-                let msSec = effect == .razerPulse ? nil : secondary
-                let msRand = effect == .razerPulse ? false : random
-                try? await self.basiliskDriver.applyChromaEffect(msFx, primary: msPrimary, secondary: msSec, random: msRand)
-            }
+        let effectiveBrightness: UInt8
+        if effect == .off {
+            effectiveBrightness = syncMasterBrightness
+        } else if syncMasterBrightness == 0 {
+            let restored = lastNonZeroMasterBrightness > 15 ? lastNonZeroMasterBrightness : 204
+            syncMasterBrightness = restored
+            effectiveBrightness = restored
+        } else {
+            effectiveBrightness = syncMasterBrightness
         }
+
+        executeUnifiedSync(
+            effect: effect,
+            targetBrightness: effect == .off ? nil : effectiveBrightness,
+            makoCustomZones: nil,
+            fireflyCustomZones: nil,
+            huntsmanColorOverride: nil,
+            basiliskColorOverride: nil,
+            statusLabel: effect.displayName
+        )
     }
 
     func applyFullDeskTheme(_ theme: FullDeskTheme) {
@@ -551,46 +859,348 @@ final class MakoViewModel {
         if theme.brightness > 0 { lastNonZeroMasterBrightness = theme.brightness }
         syncEffect = theme.hardwareEffect
 
-        runHardwareTask(statusOK: "全桌面主题已应用：\(theme.name)") {
-            // Apply brightness across all synced devices
-            if self.syncIncludeMako && self.snapshot.isConnected {
-                self.snapshot.chroma.brightness = theme.brightness
-                self.snapshot.chroma.zones = theme.makoZones
-                _ = try? await self.client.send(MakoProtocol.setChromaBrightness(theme.brightness))
+        let isMultiZoneGradient = (theme.id == "arctic_ice" || theme.id == "solar_flare")
+        activeSpatialThemeID = isMultiZoneGradient ? theme.id : nil
+
+        let reversed = (deskLayout.waveDirection == .rightToLeft)
+        let makoZones: [MakoRGB]? = isMultiZoneGradient
+            ? deskLayout.makoZoneCoordinates().map { DeskSpatialLayout.sampleGradient(theme.makoZones, at: $0, reversed: reversed) }
+            : nil
+        let fireflyZones: [MakoRGB]? = isMultiZoneGradient
+            ? deskLayout.fireflyLEDCoordinates().map { DeskSpatialLayout.sampleGradient(theme.makoZones, at: $0, reversed: reversed) }
+            : nil
+        let kbColor: MakoRGB? = isMultiZoneGradient
+            ? DeskSpatialLayout.sampleGradient(theme.makoZones, at: deskLayout.xCenter(for: .huntsman), reversed: reversed)
+            : nil
+        let mouseColor: MakoRGB? = isMultiZoneGradient
+            ? DeskSpatialLayout.sampleGradient(theme.makoZones, at: deskLayout.xCenter(for: .fireflyAndMouse), reversed: reversed)
+            : nil
+
+        executeUnifiedSync(
+            effect: theme.hardwareEffect,
+            targetBrightness: theme.brightness,
+            makoCustomZones: makoZones,
+            fireflyCustomZones: fireflyZones,
+            huntsmanColorOverride: kbColor,
+            basiliskColorOverride: mouseColor,
+            statusLabel: "主题 \(theme.name)"
+        )
+    }
+
+    private func executeUnifiedSync(
+        effect: UnifiedChromaEffect,
+        targetBrightness: UInt8?,
+        makoCustomZones: [MakoRGB]?,
+        fireflyCustomZones: [MakoRGB]?,
+        huntsmanColorOverride: MakoRGB? = nil,
+        basiliskColorOverride: MakoRGB? = nil,
+        statusLabel: String
+    ) {
+        unifiedSyncTask?.cancel()
+        throttledTasks["syncBrightness"]?.cancel()
+
+        let primary = syncPrimaryColor
+        let secondary = syncBreathingRandom ? nil : syncSecondaryColor
+        let random = syncBreathingRandom
+        let includeMako = syncIncludeMako
+        let includeHuntsman = syncIncludeHuntsman
+        let includeBasilisk = syncIncludeBasilisk
+        let includeFirefly = syncIncludeFirefly
+        let layoutSnapshot = deskLayout
+
+        unifiedSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.lastError = nil
+
+            // 1. Stop any running software/spatial frame loops AND await termination so no stray 0x0F/0x03 collides.
+            await self.stopSpatialFlowAndWait()
+            if includeMako {
+                await self.stopSoftwareAnimationAndWait()
             }
-            if self.syncIncludeHuntsman && self.huntsman.isConnected {
-                self.huntsman.brightness = theme.brightness
-                try? await self.huntsmanDriver.setBrightness(theme.brightness)
+            if includeFirefly {
+                await self.stopFireflySoftwareAnimationAndWait()
             }
-            if self.syncIncludeBasilisk && self.basilisk.isConnected {
-                self.basilisk.brightnessScroll = theme.brightness
-                self.basilisk.brightnessLogo = theme.brightness
-                self.basilisk.brightnessUnderglow = theme.brightness
-                try? await self.basiliskDriver.setAllRegionsBrightness(theme.brightness)
+            guard !Task.isCancelled else { return }
+
+            var syncedNames: [String] = []
+            var failedNames: [String] = []
+
+            let makoReady = includeMako && self.makoOnlineForSync()
+            let huntsmanReady = includeHuntsman && self.huntsmanOnlineForSync()
+            let basiliskReady = includeBasilisk && self.basiliskOnlineForSync()
+            let fireflyReady = includeFirefly && self.fireflyOnlineForSync()
+
+            // 2. Update UI state cleanly on @MainActor before dispatching hardware I/O in parallel.
+            let p25Fx: Razer25ChromaEffect = {
+                switch effect {
+                case .off: return .off
+                case .static: return .static
+                case .breathing: return .breathing
+                case .spectrum: return .spectrum
+                case .wave: return .wave
+                case .razerPulse: return .breathing
+                }
+            }()
+            let p25Primary = (effect == .razerPulse) ? MakoRGB.razerGreen : primary
+            let p25Secondary = (effect == .razerPulse) ? nil : secondary
+            let p25Random = (effect == .razerPulse) ? false : random
+            let kbPrimary = huntsmanColorOverride ?? p25Primary
+            let msPrimary = basiliskColorOverride ?? p25Primary
+            let waveDirRaw = layoutSnapshot.waveDirection.rawValue
+
+            // Use unified spatial lockstep flow when syncing wave/pulse across addressable devices (Mako X + Firefly V2 Pro).
+            let useSpatialFlow = (makoCustomZones == nil && fireflyCustomZones == nil)
+                && (effect == .wave || effect == .razerPulse)
+                && (makoReady || fireflyReady)
+
+            if makoReady {
+                self.snapshot.chroma.primaryColor = primary
+                self.snapshot.chroma.secondaryColor = self.syncSecondaryColor
+                self.snapshot.chroma.breathingRandom = random
+                if let br = targetBrightness {
+                    self.snapshot.chroma.brightness = br
+                    if br > 0 { self.lastNonZeroBrightness = br }
+                }
+                if let zones = makoCustomZones {
+                    self.snapshot.chroma.zones = zones
+                    self.snapshot.chroma.mode = .customFrame
+                    self.previewZones = zones
+                } else {
+                    switch effect {
+                    case .off: self.snapshot.chroma.mode = .off
+                    case .static: self.snapshot.chroma.mode = .static
+                    case .breathing: self.snapshot.chroma.mode = .breathing
+                    case .spectrum: self.snapshot.chroma.mode = .spectrum
+                    case .wave:
+                        self.softwareEffect = .neonWave
+                        self.snapshot.chroma.mode = .customFrame
+                    case .razerPulse:
+                        self.softwareEffect = .razerPulse
+                        self.snapshot.chroma.mode = .customFrame
+                    }
+                }
+                self.updatePreviewTickerState()
             }
 
-            // Apply effect / multi-zone palette
-            if theme.id == "arctic_ice" || theme.id == "solar_flare" {
-                if self.syncIncludeMako && self.snapshot.isConnected {
-                    self.stopSoftwareAnimation()
-                    self.snapshot.chroma.mode = .customFrame
-                    self.previewZones = theme.makoZones
-                    _ = try? await self.client.send(MakoProtocol.setChromaCustomMode())
-                    _ = try? await self.client.send(MakoProtocol.setChromaCustomFrame(zones: theme.makoZones, expectResponse: true))
-                }
-                if self.syncIncludeHuntsman && self.huntsman.isConnected {
-                    self.huntsman.chromaEffect = .breathing
-                    self.huntsman.primaryColor = theme.primary
-                    try? await self.huntsmanDriver.applyChromaEffect(.breathing, primary: theme.primary, secondary: theme.secondary, random: false)
-                }
-                if self.syncIncludeBasilisk && self.basilisk.isConnected {
-                    self.basilisk.chromaEffect = .breathing
-                    self.basilisk.primaryColor = theme.primary
-                    try? await self.basiliskDriver.applyChromaEffect(.breathing, primary: theme.primary, secondary: theme.secondary, random: false)
-                }
-            } else {
-                self.applyUnifiedEffect(theme.hardwareEffect)
+            if huntsmanReady {
+                self.huntsman.primaryColor = kbPrimary
+                self.huntsman.chromaEffect = p25Fx
+                self.huntsman.waveDirection = waveDirRaw
+                if let br = targetBrightness { self.huntsman.brightness = br }
             }
+            if basiliskReady {
+                self.basilisk.primaryColor = msPrimary
+                self.basilisk.chromaEffect = p25Fx
+                if let br = targetBrightness {
+                    self.basilisk.brightnessScroll = br
+                    self.basilisk.brightnessLogo = br
+                    self.basilisk.brightnessUnderglow = br
+                }
+            }
+            if fireflyReady {
+                self.firefly.primaryColor = p25Primary
+                self.firefly.secondaryColor = self.syncSecondaryColor
+                self.firefly.breathingRandom = p25Random
+                self.firefly.waveDirection = waveDirRaw
+                if let br = targetBrightness {
+                    self.firefly.brightness = br
+                    if br > 0 { self.fireflyLastNonZeroBrightness = br }
+                }
+                if let zones = fireflyCustomZones {
+                    self.firefly.ledZones = zones
+                    self.firefly.isCustomFrameActive = true
+                    self.fireflyPreviewLEDs = zones
+                } else if useSpatialFlow {
+                    self.fireflySoftwareEffect = (effect == .wave ? .neonWave : .razerPulse)
+                    self.firefly.isCustomFrameActive = true
+                } else {
+                    self.firefly.isCustomFrameActive = false
+                    self.firefly.chromaEffect = p25Fx
+                    self.syncFireflyPreviewFromHardware()
+                }
+            }
+
+            // 3. Dispatch Mako X (IOHIDManager) and Protocol 2.5 (USB EP0) I/O concurrently!
+            let makoClient = self.client
+            let kbDriver = self.huntsmanDriver
+            let msDriver = self.basiliskDriver
+            let matDriver = self.fireflyDriver
+
+            async let makoResult: (ok: Bool, error: String?) = {
+                guard makoReady else { return (false, nil) }
+                do {
+                    if let br = targetBrightness {
+                        let brResp = try await makoClient.send(MakoProtocol.setChromaBrightness(br))
+                        if !brResp.isSuccess {
+                            _ = try await makoClient.send(MakoProtocol.setChromaBrightness(br))
+                        }
+                    }
+                    if let zones = makoCustomZones {
+                        _ = try await makoClient.send(MakoProtocol.setChromaCustomMode())
+                        let resp = try await makoClient.send(MakoProtocol.setChromaCustomFrame(zones: zones, expectResponse: true))
+                        guard resp.isSuccess else { return (false, "Mako X (0x\(String(format: "%02X", resp.status)))") }
+                    } else if useSpatialFlow {
+                        let resp = try await makoClient.send(MakoProtocol.setChromaCustomMode())
+                        guard resp.isSuccess else { return (false, "Mako X (0x\(String(format: "%02X", resp.status)))") }
+                    } else {
+                        let cmd: MakoProtocol.Command
+                        switch effect {
+                        case .off: cmd = MakoProtocol.setChromaOff()
+                        case .static: cmd = MakoProtocol.setChromaStatic(color: primary)
+                        case .breathing: cmd = MakoProtocol.setChromaBreathing(primary: primary, secondary: secondary, random: random)
+                        case .spectrum: cmd = MakoProtocol.setChromaSpectrum()
+                        case .wave, .razerPulse: cmd = MakoProtocol.setChromaCustomMode()
+                        }
+                        let resp = try await makoClient.send(cmd)
+                        guard resp.isSuccess else { return (false, "Mako X (0x\(String(format: "%02X", resp.status)))") }
+                    }
+                    return (true, nil)
+                } catch {
+                    return (false, "Mako X (\(error.localizedDescription))")
+                }
+            }()
+
+            let kbMode = self.huntsman.deviceMode
+            async let p25Result: (synced: [String], failed: [String], kbSlot: HuntsmanProfileSlot?) = {
+                var ok: [String] = []
+                var bad: [String] = []
+                var resolvedKBSlot: HuntsmanProfileSlot?
+
+                if huntsmanReady {
+                    do {
+                        let activeSlot = try await kbDriver.applyChromaEffect(
+                            p25Fx,
+                            primary: kbPrimary,
+                            secondary: p25Secondary,
+                            random: p25Random,
+                            waveDirection: waveDirRaw,
+                            deviceMode: kbMode
+                        )
+                        resolvedKBSlot = activeSlot
+                        if let br = targetBrightness {
+                            try await kbDriver.setBrightness(br)
+                        }
+                        ok.append("键盘")
+                    } catch {
+                        bad.append("键盘")
+                    }
+                }
+
+                if basiliskReady {
+                    do {
+                        if let br = targetBrightness {
+                            try await msDriver.setAllRegionsBrightness(br)
+                        }
+                        try await msDriver.applyChromaEffect(p25Fx, primary: msPrimary, secondary: p25Secondary, random: p25Random)
+                        ok.append("鼠标")
+                    } catch {
+                        bad.append("鼠标")
+                    }
+                }
+
+                if fireflyReady {
+                    do {
+                        if let br = targetBrightness {
+                            try await matDriver.setBrightness(br)
+                        }
+                        if let zones = fireflyCustomZones {
+                            try await matDriver.applyCustomFrame(zones, enterCustomMode: true, expectResponse: true)
+                        } else if useSpatialFlow {
+                            try await matDriver.setCustomMode(logPacket: true)
+                        } else {
+                            try await matDriver.applyChromaEffect(p25Fx, primary: p25Primary, secondary: p25Secondary, random: p25Random, waveDirection: waveDirRaw)
+                        }
+                        ok.append("鼠标垫")
+                    } catch {
+                        bad.append("鼠标垫")
+                    }
+                }
+                return (ok, bad, resolvedKBSlot)
+            }()
+
+            let (makoOutcome, p25Outcome) = await (makoResult, p25Result)
+            guard !Task.isCancelled else { return }
+
+            if let resolvedKBSlot = p25Outcome.kbSlot, self.huntsman.activeProfileSlot != resolvedKBSlot {
+                self.huntsman.activeProfileSlot = resolvedKBSlot
+            }
+
+            if useSpatialFlow {
+                self.startSpatialFlow(
+                    isPulse: effect == .razerPulse,
+                    primary: p25Primary,
+                    driveMako: makoReady && makoOutcome.ok,
+                    driveFirefly: fireflyReady && p25Outcome.synced.contains("鼠标垫")
+                )
+            }
+
+            if makoOutcome.ok { syncedNames.append("音箱") }
+            if let err = makoOutcome.error { failedNames.append(err) }
+            syncedNames.append(contentsOf: p25Outcome.synced)
+            failedNames.append(contentsOf: p25Outcome.failed)
+
+            if !failedNames.isEmpty {
+                self.lastError = "部分设备同步失败：\(failedNames.joined(separator: "、"))"
+            } else if syncedNames.isEmpty {
+                self.flashStatus("未勾选在线 RGB 设备")
+            } else {
+                self.flashStatus("已同步 \(syncedNames.count) 台设备（\(syncedNames.joined(separator: "/"))）：\(statusLabel)")
+            }
+        }
+    }
+
+    private func startSpatialFlow(isPulse: Bool, primary: MakoRGB, driveMako: Bool, driveFirefly: Bool) {
+        spatialFlowTask?.cancel()
+        guard driveMako || driveFirefly else { return }
+        spatialFlowTask = Task { [weak self] in
+            guard let self else { return }
+            var t: Double = 0
+            while !Task.isCancelled {
+                let layout = self.deskLayout
+                let makoCoords = layout.makoZoneCoordinates()
+                let fireflyCoords = layout.fireflyLEDCoordinates()
+                let makoFrame = makoCoords.map {
+                    DeskSpatialLayout.sampleSpatialWave(isPulse: isPulse, primary: primary, x: $0, time: t, direction: layout.waveDirection)
+                }
+                let fireflyFrame = fireflyCoords.map {
+                    DeskSpatialLayout.sampleSpatialWave(isPulse: isPulse, primary: primary, x: $0, time: t, direction: layout.waveDirection)
+                }
+
+                if self.isMainWindowVisible {
+                    if self.selectedTab == .chromaSync || self.selectedTab == .makoSpeaker {
+                        self.previewZones = makoFrame
+                    }
+                    if self.selectedTab == .fireflyMouseMat {
+                        self.fireflyPreviewLEDs = fireflyFrame
+                    }
+                }
+
+                let mClient = self.client
+                let fDriver = self.fireflyDriver
+                async let sendMako: Void = {
+                    if driveMako {
+                        _ = try? await mClient.send(MakoProtocol.setChromaCustomFrame(zones: makoFrame, expectResponse: false), logPacket: false)
+                    }
+                }()
+                async let sendFirefly: Void = {
+                    if driveFirefly {
+                        try? await fDriver.applyCustomFrame(fireflyFrame, enterCustomMode: false, expectResponse: false, logPacket: false)
+                    }
+                }()
+                _ = await (sendMako, sendFirefly)
+
+                t += 0.08
+                try? await Task.sleep(nanoseconds: 68_000_000)
+            }
+        }
+    }
+
+    private func stopSpatialFlowAndWait() async {
+        let task = spatialFlowTask
+        spatialFlowTask = nil
+        task?.cancel()
+        if let task {
+            _ = await task.value
         }
     }
 
@@ -687,6 +1297,24 @@ final class MakoViewModel {
         }
     }
 
+    private func startBasiliskWirelessBatterySync() {
+        basiliskBatteryPollTask?.cancel()
+        basiliskBatteryPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 90_000_000_000)
+                guard let self, self.basilisk.isConnected, self.basilisk.isWirelessDongle else { continue }
+                if let state = await self.basiliskDriver.readBatteryAndChargingOnly() {
+                    if state.percent != self.basilisk.batteryPercent {
+                        self.basilisk.batteryPercent = state.percent
+                    }
+                    if state.isCharging != self.basilisk.isCharging {
+                        self.basilisk.isCharging = state.isCharging
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Huntsman V3 Pro TKL 8KHz Keyboard Controls
 
     func setHuntsmanPollingRate(_ hz: Int) {
@@ -707,6 +1335,12 @@ final class MakoViewModel {
         huntsman.activeProfileSlot = slot
         runHardwareTask(statusOK: "已切换键盘板载光轴配置：\(slot.displayName)") {
             _ = try await self.huntsmanDriver.execute(HuntsmanV3ProDriver.setActiveProfileSlot(slot))
+            let refreshed = await self.huntsmanDriver.readSnapshot()
+            self.huntsman.activeProfileSlot = refreshed.activeProfileSlot
+            self.huntsman.brightness = refreshed.brightness
+            self.huntsman.chromaEffect = refreshed.chromaEffect
+            self.huntsman.waveDirection = refreshed.waveDirection
+            self.huntsman.primaryColor = refreshed.primaryColor
             await self.refreshHuntsmanKeymap()
         }
     }
@@ -825,8 +1459,172 @@ final class MakoViewModel {
         huntsman.chromaEffect = effect
         if let color { huntsman.primaryColor = color }
         if let waveDirection { huntsman.waveDirection = waveDirection }
+        let mode = huntsman.deviceMode
         runHardwareTask(statusOK: "键盘灯效已切换：\(effect.displayName)") {
-            try await self.huntsmanDriver.applyChromaEffect(effect, primary: self.huntsman.primaryColor, waveDirection: self.huntsman.waveDirection)
+            let activeSlot = try await self.huntsmanDriver.applyChromaEffect(
+                effect,
+                primary: self.huntsman.primaryColor,
+                waveDirection: self.huntsman.waveDirection,
+                deviceMode: mode
+            )
+            if self.huntsman.activeProfileSlot != activeSlot {
+                self.huntsman.activeProfileSlot = activeSlot
+            }
+        }
+    }
+
+    // MARK: - Firefly V2 Pro Illuminated Mouse Mat Controls
+
+    func setFireflyBrightness(_ value: UInt8) {
+        firefly.brightness = value
+        if value > 0 { fireflyLastNonZeroBrightness = value }
+        syncFireflyPreviewFromHardware()
+        scheduleThrottled(key: "fireflyBr", delayMs: 55) {
+            try await self.fireflyDriver.setBrightness(value)
+        }
+    }
+
+    func toggleFireflyLightingQuick() {
+        if firefly.brightness > 0 && (firefly.isCustomFrameActive || firefly.chromaEffect != .off) {
+            fireflyLastNonZeroBrightness = firefly.brightness
+            setFireflyBrightness(0)
+            flashStatus("鼠标垫灯光已熄灭")
+        } else {
+            let target = fireflyLastNonZeroBrightness > 10 ? fireflyLastNonZeroBrightness : 204
+            if !firefly.isCustomFrameActive && firefly.chromaEffect == .off {
+                setFireflyChromaEffect(.spectrum)
+            }
+            setFireflyBrightness(target)
+            flashStatus("鼠标垫灯光已点亮 (\(Int(round(Double(target) / 255.0 * 100)))%)")
+        }
+    }
+
+    func setFireflyChromaEffect(
+        _ effect: Razer25ChromaEffect,
+        primary: MakoRGB? = nil,
+        secondary: MakoRGB? = nil,
+        random: Bool? = nil,
+        waveDirection: UInt8? = nil
+    ) {
+        stopFireflySoftwareAnimation()
+        firefly.isCustomFrameActive = false
+        firefly.chromaEffect = effect
+        if let primary { firefly.primaryColor = primary }
+        if let secondary { firefly.secondaryColor = secondary }
+        if let random { firefly.breathingRandom = random }
+        if let waveDirection { firefly.waveDirection = waveDirection }
+        syncFireflyPreviewFromHardware()
+
+        let p = firefly.primaryColor
+        let s = firefly.breathingRandom ? nil : firefly.secondaryColor
+        let rand = firefly.breathingRandom
+        let dir = firefly.waveDirection
+        runHardwareTask(statusOK: "鼠标垫灯效已切换：\(effect.displayName)") {
+            try await self.fireflyDriver.applyChromaEffect(effect, primary: p, secondary: s, random: rand, waveDirection: dir)
+        }
+    }
+
+    func setFireflyLEDColor(index: Int, color: MakoRGB) {
+        guard index >= 0 && index < FireflyV2ProDriver.ledCount else { return }
+        stopFireflySoftwareAnimation()
+        if firefly.ledZones.count != FireflyV2ProDriver.ledCount {
+            firefly.ledZones = Array(repeating: .razerGreen, count: FireflyV2ProDriver.ledCount)
+        }
+        firefly.ledZones[index] = color
+        firefly.isCustomFrameActive = true
+        fireflyPreviewLEDs = firefly.ledZones
+        let zones = firefly.ledZones
+        runHardwareTask(statusOK: nil) {
+            try await self.fireflyDriver.applyCustomFrame(zones, enterCustomMode: true, expectResponse: false, logPacket: false)
+        }
+    }
+
+    func applyFireflyPalette(_ colors: [MakoRGB], name: String) {
+        stopFireflySoftwareAnimation()
+        let normalized = FireflyV2ProDriver.normalizeLEDs(colors)
+        firefly.ledZones = normalized
+        firefly.isCustomFrameActive = true
+        fireflyPreviewLEDs = normalized
+        runHardwareTask(statusOK: "鼠标垫已应用 17 区渐变：\(name)") {
+            try await self.fireflyDriver.applyCustomFrame(normalized, enterCustomMode: true, expectResponse: true)
+        }
+    }
+
+    func setFireflySoftwareEffect(_ effect: MakoSoftwareChromaEffect) {
+        fireflySoftwareEffect = effect
+        if effect == .none {
+            stopFireflySoftwareAnimation()
+            syncFireflyPreviewFromHardware()
+            return
+        }
+        firefly.isCustomFrameActive = true
+        startFireflySoftwareAnimation(effect)
+        flashStatus("鼠标垫 17 区流光引擎已启动：\(effect.displayName)")
+    }
+
+    private func startFireflySoftwareAnimation(_ effect: MakoSoftwareChromaEffect) {
+        fireflyAnimationTask?.cancel()
+        fireflyAnimationTask = Task { [weak self] in
+            guard let self else { return }
+            if self.firefly.isConnected {
+                try? await self.fireflyDriver.setCustomMode(logPacket: false)
+            }
+            var t: Double = 0
+            while !Task.isCancelled {
+                let frame = Self.renderSoftwareFrame(effect: effect, time: t, count: FireflyV2ProDriver.ledCount)
+                if self.isMainWindowVisible && self.selectedTab == .fireflyMouseMat {
+                    self.fireflyPreviewLEDs = frame
+                }
+                if self.firefly.isConnected {
+                    try? await self.fireflyDriver.applyCustomFrame(frame, enterCustomMode: false, expectResponse: false, logPacket: false)
+                }
+                t += 0.08
+                try? await Task.sleep(nanoseconds: 65_000_000)
+            }
+        }
+    }
+
+    private func stopFireflySoftwareAnimation() {
+        spatialFlowTask?.cancel()
+        spatialFlowTask = nil
+        fireflyAnimationTask?.cancel()
+        fireflyAnimationTask = nil
+        fireflySoftwareEffect = .none
+    }
+
+    private func stopFireflySoftwareAnimationAndWait() async {
+        let task = fireflyAnimationTask
+        fireflyAnimationTask = nil
+        task?.cancel()
+        fireflySoftwareEffect = .none
+        if let task {
+            _ = await task.value
+        }
+    }
+
+    private func syncFireflyPreviewFromHardware() {
+        guard fireflySoftwareEffect == .none else { return }
+        let count = FireflyV2ProDriver.ledCount
+        let next: [MakoRGB]
+        if firefly.brightness == 0 {
+            next = Array(repeating: .off, count: count)
+        } else if firefly.isCustomFrameActive {
+            next = FireflyV2ProDriver.normalizeLEDs(firefly.ledZones)
+        } else {
+            switch firefly.chromaEffect {
+            case .off:
+                next = Array(repeating: .off, count: count)
+            case .static, .reactive:
+                next = Array(repeating: firefly.primaryColor, count: count)
+            case .breathing, .starlight:
+                let sec = firefly.breathingRandom ? MakoRGB.cyberCyan : firefly.secondaryColor
+                next = (0..<count).map { i in i < count / 2 ? firefly.primaryColor : sec }
+            case .spectrum, .wave:
+                next = (0..<count).map { i in Self.hsvColor(h: Double(i) / Double(count), s: 0.95, v: 1.0) }
+            }
+        }
+        if fireflyPreviewLEDs != next {
+            fireflyPreviewLEDs = next
         }
     }
 
@@ -1181,9 +1979,22 @@ final class MakoViewModel {
     }
 
     private func stopSoftwareAnimation() {
+        spatialFlowTask?.cancel()
+        spatialFlowTask = nil
         animationTask?.cancel()
         animationTask = nil
         softwareEffect = .none
+        updatePreviewTickerState()
+    }
+
+    private func stopSoftwareAnimationAndWait() async {
+        let task = animationTask
+        animationTask = nil
+        task?.cancel()
+        softwareEffect = .none
+        if let task {
+            _ = await task.value
+        }
         updatePreviewTickerState()
     }
 
@@ -1215,9 +2026,11 @@ final class MakoViewModel {
         }
     }
 
-    static func renderSoftwareFrame(effect: MakoSoftwareChromaEffect, time: Double) -> [MakoRGB] {
-        (0..<10).map { idx in
-            let norm = Double(idx) / 9.0
+    static func renderSoftwareFrame(effect: MakoSoftwareChromaEffect, time: Double, count: Int = 10) -> [MakoRGB] {
+        let denom = Double(max(1, count - 1))
+        let halfSpan = denom * 0.5
+        return (0..<count).map { idx in
+            let norm = Double(idx) / denom
             switch effect {
             case .none:
                 return .razerGreen
@@ -1229,9 +2042,9 @@ final class MakoViewModel {
                 let h = (norm * 0.65 + time * 0.22).truncatingRemainder(dividingBy: 1.0)
                 return hsvColor(h: h, s: 0.95, v: 1.0)
             case .cyberScanner:
-                let pos = (sin(time * 2.2) + 1.0) * 4.5
+                let pos = (sin(time * 2.2) + 1.0) * halfSpan
                 let dist = abs(Double(idx) - pos)
-                let intensity = max(0.05, 1.0 - dist * 0.42)
+                let intensity = max(0.05, 1.0 - dist * (4.0 / max(1.0, denom)))
                 return MakoRGB(r: UInt8(68 * intensity), g: UInt8(214 * intensity), b: UInt8(44 * intensity))
             case .fireEmbers:
                 let flicker = (sin(time * 4.5 + Double(idx) * 1.3) + cos(time * 3.1 - Double(idx) * 0.8)) * 0.25 + 0.5
@@ -1293,18 +2106,28 @@ final class MakoViewModel {
                 _ = try? await self.huntsmanDriver.execute(HuntsmanV3ProDriver.setGameMode(true))
             }
 
-            // Unified Chroma across all 3 RGB devices
+            // Unified Chroma across all RGB devices via single serialized sync
             self.syncPrimaryColor = scene.primaryColor
-            self.setUnifiedBrightness(scene.brightness)
+            self.syncMasterBrightness = scene.brightness
+            if scene.brightness > 0 { self.lastNonZeroMasterBrightness = scene.brightness }
+            let fx: UnifiedChromaEffect
             if scene.id == "night" {
-                self.applyUnifiedEffect(.off)
+                fx = .off
             } else if scene.softwareEffect == .razerPulse {
-                self.applyUnifiedEffect(.razerPulse)
+                fx = .razerPulse
             } else if scene.softwareEffect == .auroraFlow {
-                self.applyUnifiedEffect(.wave)
+                fx = .wave
             } else {
-                self.applyUnifiedEffect(.static)
+                fx = .static
             }
+            self.syncEffect = fx
+            self.executeUnifiedSync(
+                effect: fx,
+                targetBrightness: scene.brightness,
+                makoCustomZones: nil,
+                fireflyCustomZones: nil,
+                statusLabel: "场景 \(scene.title)"
+            )
         }
     }
 
@@ -1326,6 +2149,8 @@ final class MakoViewModel {
                 _ = try await self.basiliskDriver.execute(c)
             } else if targetPID == HuntsmanV3ProDriver.productID {
                 _ = try await self.huntsmanDriver.execute(c)
+            } else if targetPID == FireflyV2ProDriver.productID {
+                _ = try await self.fireflyDriver.execute(c)
             } else {
                 _ = try await self.razerBus.sendAudioReport7(productID: targetPID, command: c, logPacket: true)
             }
