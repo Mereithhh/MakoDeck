@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct DashboardView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     var body: some View {
         VStack(spacing: 16) {
@@ -37,14 +37,7 @@ struct DashboardView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(RazerTheme.bgCardElevated)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                                .strokeBorder(scene.accent.opacity(0.28), lineWidth: 1)
-                                        )
-                                )
+                                .razerInteractiveTile(accent: scene.accent, isSelected: false, cornerRadius: 11)
                             }
                             .buttonStyle(.plain)
                         }

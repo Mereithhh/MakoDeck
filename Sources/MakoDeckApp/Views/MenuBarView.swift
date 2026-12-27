@@ -3,7 +3,7 @@ import AppKit
 import MakoCore
 
 struct MenuBarView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {

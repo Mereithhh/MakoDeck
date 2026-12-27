@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct PowerView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     private let timeoutPresets = [5, 15, 30, 45, 60, 120]
 

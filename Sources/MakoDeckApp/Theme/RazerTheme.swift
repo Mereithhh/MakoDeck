@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import MakoCore
 
 enum RazerTheme {
@@ -51,7 +52,7 @@ extension MakoRGB {
 
 struct RazerCard<Content: View>: View {
     var accentGlow: Bool = false
-    var padding: CGFloat = 16
+    var padding: CGFloat = 15
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -67,7 +68,6 @@ struct RazerCard<Content: View>: View {
                                 lineWidth: accentGlow ? 1.2 : 1
                             )
                     )
-                    .shadow(color: accentGlow ? RazerTheme.acidGreen.opacity(0.14) : Color.black.opacity(0.35), radius: accentGlow ? 14 : 8, y: 4)
             )
     }
 }
@@ -110,189 +110,264 @@ struct RazerSectionHeader: View {
     }
 }
 
+// MARK: - Unified Hover, Hand Cursor & Full Hit-Area Controls
+
 struct RazerPillButtonStyle: ButtonStyle {
     var isActive: Bool = false
     var accent: Color = RazerTheme.acidGreen
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(isActive ? Color.black : Color.white.opacity(0.88))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isActive ? accent : RazerTheme.bgCardElevated)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(isActive ? accent : Color.white.opacity(0.09), lineWidth: 1)
-                    )
-                    .shadow(color: isActive ? accent.opacity(0.35) : .clear, radius: 8, y: 2)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        RazerPillBody(configuration: configuration, isActive: isActive, accent: accent)
+    }
+
+    private struct RazerPillBody: View {
+        let configuration: Configuration
+        let isActive: Bool
+        let accent: Color
+        @State private var isHovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isActive ? Color.black : (isHovering ? Color.white : Color.white.opacity(0.86)))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            isActive
+                                ? accent.opacity(isHovering ? 0.92 : 1.0)
+                                : (isHovering ? Color.white.opacity(0.11) : RazerTheme.bgCardElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(
+                                    isActive
+                                        ? accent
+                                        : (isHovering ? accent.opacity(0.48) : Color.white.opacity(0.09)),
+                                    lineWidth: 1
+                                )
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.13), value: isHovering)
+                .onHover { hovering in
+                    isHovering = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
     }
 }
 
-/// Live stylized 2.0 Razer Mako X speaker visual stage with real-time 10-zone Chroma RGB underglow.
-struct MakoSpeakerStageView: View {
-    let previewZones: [MakoRGB]
-    let brightness: Double
-    let isConnected: Bool
-    let audioSource: MakoAudioSource
-    let autoSleepEnabled: Bool
-    let powerStatus: MakoPowerStatus
+struct RazerInteractiveTileModifier: ViewModifier {
+    var accent: Color = RazerTheme.acidGreen
+    var isSelected: Bool = false
+    var cornerRadius: CGFloat = 11
 
-    var body: some View {
-        ZStack {
-            // Subtle dark carbon grid glow backdrop
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.08, green: 0.10, blue: 0.13)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [RazerTheme.acidGreen.opacity(isConnected ? 0.45 : 0.12), Color.white.opacity(0.06)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1
-                        )
-                )
+    @State private var isHovering = false
 
-            // Ambient underglow bloom
-            HStack(spacing: 36) {
-                underglowAura(zones: Array(previewZones.prefix(5)))
-                underglowAura(zones: Array(previewZones.suffix(5)))
-            }
-            .offset(y: 36)
-            .opacity(isConnected ? max(0.12, brightness) : 0.06)
-
-            // Dual angled Mako X speakers + telemetry badges
-            VStack(spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed, radius: 5)
-                        Text(isConnected ? "RAZER MAKO X // ONLINE" : "RAZER MAKO X // DISCONNECTED")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(isConnected ? RazerTheme.acidGreen : .secondary)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        statusChip(icon: audioSource.symbolName, text: audioSource.shortName, color: RazerTheme.cyberCyan)
-                        statusChip(
-                            icon: autoSleepEnabled ? "moon.zzz.fill" : "bolt.shield.fill",
-                            text: autoSleepEnabled ? "休眠开启" : "常亮防休眠",
-                            color: autoSleepEnabled ? RazerTheme.warningAmber : RazerTheme.acidGreen
-                        )
-                        statusChip(
-                            icon: "bolt.fill",
-                            text: "\(powerStatus.pdStatus.maxRMSWatts)W RMS",
-                            color: powerStatus.pdStatus.isFullPower ? RazerTheme.acidGreen : RazerTheme.warningAmber
-                        )
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                HStack(spacing: 42) {
-                    speakerUnit(label: "LEFT", zones: Array(previewZones.prefix(5)))
-                    speakerUnit(label: "RIGHT", zones: Array(previewZones.suffix(5)))
-                }
-                .padding(.bottom, 14)
-            }
-        }
-        .frame(height: 152)
-    }
-
-    private func speakerUnit(label: String, zones: [MakoRGB]) -> some View {
-        VStack(spacing: 5) {
-            ZStack {
-                // Speaker acoustic housing (40-deg angled Mako X silhouette)
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.16), Color(white: 0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                        isSelected
+                            ? accent
+                            : (isHovering ? Color.white.opacity(0.09) : RazerTheme.bgCardElevated)
                     )
-                    .frame(width: 112, height: 68)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                    )
-
-                // Full-range driver cone + subtle Razer green center accent
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(white: 0.22), Color(white: 0.06)],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: 25
-                        )
-                    )
-                    .frame(width: 46, height: 46)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1.5))
-                    .overlay(
-                        Circle()
-                            .fill(Color(white: 0.14))
-                            .frame(width: 16, height: 16)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(RazerTheme.acidGreen.opacity(isConnected ? 0.5 : 0.15), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                isSelected
+                                    ? accent
+                                    : (isHovering ? accent.opacity(0.55) : Color.white.opacity(0.09)),
+                                lineWidth: isSelected ? 1.3 : 1
                             )
                     )
-
-                Text(label)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .offset(x: 34, y: -22)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .animation(.easeOut(duration: 0.13), value: isHovering)
+            .animation(.easeOut(duration: 0.13), value: isSelected)
+            .onHover { hovering in
+                isHovering = hovering
+                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
+    }
+}
 
-            // 5-Zone underglow LED strip per speaker (total 10 zones)
-            HStack(spacing: 3) {
-                ForEach(0..<zones.count, id: \.self) { idx in
-                    let c = zones[idx].swiftUIColor
-                    Capsule()
-                        .fill(c.opacity(isConnected ? max(0.18, brightness) : 0.08))
-                        .frame(width: 19, height: 5)
-                        .shadow(color: c.opacity(isConnected ? brightness * 0.9 : 0), radius: 6, y: 1)
+extension View {
+    func razerInteractiveTile(accent: Color = RazerTheme.acidGreen, isSelected: Bool = false, cornerRadius: CGFloat = 11) -> some View {
+        modifier(RazerInteractiveTileModifier(accent: accent, isSelected: isSelected, cornerRadius: cornerRadius))
+    }
+
+    func razerHoverCursor() -> some View {
+        onHover { hovering in
+            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+    }
+}
+
+// MARK: - Compact Telemetry Device Header (Zero Toy Placeholder Drawings)
+
+struct RazerHeaderMetric: Identifiable {
+    let id: String
+    let icon: String?
+    let text: String
+    let color: Color
+
+    init(_ text: String, icon: String? = nil, color: Color = .white.opacity(0.85)) {
+        self.id = "\(icon ?? "")|\(text)"
+        self.text = text
+        self.icon = icon
+        self.color = color
+    }
+}
+
+struct RazerDeviceHeaderBar: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let isConnected: Bool
+    let accentColors: [Color]
+    let metrics: [RazerHeaderMetric]
+
+    init(
+        title: String,
+        subtitle: String,
+        icon: String,
+        isConnected: Bool,
+        accentColor: Color = RazerTheme.acidGreen,
+        accentColors: [Color]? = nil,
+        metrics: [RazerHeaderMetric] = []
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.isConnected = isConnected
+        self.accentColors = accentColors ?? [accentColor, accentColor.opacity(0.55)]
+        self.metrics = metrics
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill((isConnected ? (accentColors.first ?? RazerTheme.acidGreen) : Color.gray).opacity(0.14))
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder((isConnected ? (accentColors.first ?? RazerTheme.acidGreen) : Color.gray).opacity(0.38), lineWidth: 1)
+                        )
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(isConnected ? (accentColors.first ?? RazerTheme.acidGreen) : .secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed)
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed, radius: 4)
+                            Text(isConnected ? "ONLINE" : "OFFLINE")
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .foregroundStyle(isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background((isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed).opacity(0.12), in: Capsule())
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    ForEach(metrics) { metric in
+                        HStack(spacing: 4) {
+                            if let icon = metric.icon {
+                                Image(systemName: icon)
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            Text(metric.text)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundStyle(metric.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(metric.color.opacity(0.11), in: Capsule())
+                        .overlay(Capsule().strokeBorder(metric.color.opacity(0.28), lineWidth: 0.7))
+                    }
                 }
             }
-        }
-    }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
 
-    private func underglowAura(zones: [MakoRGB]) -> some View {
-        let colors = zones.map { $0.swiftUIColor }
-        return Capsule()
-            .fill(LinearGradient(colors: colors.isEmpty ? [RazerTheme.acidGreen] : colors, startPoint: .leading, endPoint: .trailing))
-            .frame(width: 130, height: 22)
-            .blur(radius: 18)
-    }
-
-    private func statusChip(icon: String, text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9.5, weight: .bold))
-            Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            // Subtle live Chroma/status accent edge
+            LinearGradient(
+                colors: isConnected ? accentColors : [Color.white.opacity(0.08), Color.white.opacity(0.04)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 2.5)
+            .opacity(isConnected ? 0.85 : 0.35)
         }
-        .foregroundStyle(color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(color.opacity(0.12), in: Capsule())
-        .overlay(Capsule().strokeBorder(color.opacity(0.32), lineWidth: 0.7))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(RazerTheme.bgCard)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Unified Segmented Sub-Tab Bar
+
+struct RazerSegmentedBar<Tab: Hashable & Identifiable>: View {
+    let tabs: [Tab]
+    @Binding var selection: Tab
+    let label: (Tab) -> String
+    let icon: (Tab) -> String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(tabs) { tab in
+                let active = selection == tab
+                Button {
+                    selection = tab
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: icon(tab))
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text(label(tab))
+                            .font(.system(size: 12, weight: active ? .bold : .semibold))
+                    }
+                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.8))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: active, cornerRadius: 9)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(RazerTheme.bgSidebar)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        )
     }
 }

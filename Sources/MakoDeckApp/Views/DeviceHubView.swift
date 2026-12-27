@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct DeviceHubView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     var body: some View {
         VStack(spacing: 16) {
@@ -97,7 +97,7 @@ struct DeviceHubView: View {
             Spacer()
 
             if dev.productID == MakoProtocol.productID {
-                Button("打开音箱") { vm.selectedTab = .dashboard }
+                Button("打开音箱") { vm.selectedTab = .makoSpeaker }
                     .buttonStyle(RazerPillButtonStyle(isActive: true))
             } else if dev.productID == SeirenV3MiniDriver.productID {
                 Button("打开麦克风") { vm.selectedTab = .seirenMic }

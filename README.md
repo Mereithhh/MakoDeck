@@ -9,7 +9,7 @@
 
 ## Why MakoDeck? / 为什么做它？
 
-- **Zero Account / No Cloud Bloat**：不强制登录 Razer ID，无臃肿后台进程，纯原生 Swift + `IOKit` + `CoreAudio`。
+- **Zero Account / Ultra-Lightweight**：不强制登录 Razer ID，无臃肿后台进程，纯原生 Swift `@Observable` + `IOKit` + `CoreAudio`；实测 **0.0% 空载 CPU、2.1 MB `.app` / 1.5 MB DMG**。
 - **Zero-Permission USB Control**：通过 `IOUSBDeviceInterface` Control EP0 与 `IOHIDManager` 直连硬件，鼠标/键盘/音箱/麦克风均无需 root 或关闭 SIP。
 - **Unified Full-Desk Chroma Sync**：一个面板同时同步音箱、键盘、鼠标的亮度、灯效与一键全桌面氛围主题。
 - **Pluggable Multi-Device Architecture**：统一 `VID 0x1532` 热插拔总线与 `RazerDeviceDriver` 插件注册表，欢迎社区按模板轻松扩展更多雷蛇设备。
@@ -25,8 +25,10 @@
 - **Audio Source & PD Telemetry**：USB-C / Bluetooth 5.3 / AUX 切换、45W PD 满血供电（30W RMS）遥测、macOS CoreAudio 输出直切与音量控制。
 
 ### 2. Razer Huntsman V3 Pro Tenkeyless 8KHz (`0x1532:0x02D0` · Analog Optical Keyboard)
+- **Deep Onboard Key, Dial & Button Remapping (`0x02/0x92`, `0x02/0x12`, `0x02/0x8F`)**：1:1 可视化 TKL 87 键 + 右上角数字滚轮（上旋/下旋/按压）与双专用按钮深度改键（Normal / Fn 双层），支持**直接按键盘录制快捷键**、多媒体/音量/亮度、鼠标动作与禁用；一键切回板载硬件模式（`0x00/0x04`）修复 Synapse `Driver Mode` 导致滚轮变鼠标滚动的问题。
+- **Per-Key & Global Analog Optical Tuning (`0x02/0x19`, `0x02/0x1A`)**：单键或全盘（`keyId=255`）实时调节 `0.1–4.0mm` 触发行程与 Rapid Trigger 灵敏度。
 - **True 8000 Hz HyperPolling (`0x00/0x40`)**：125 / 250 / 500 / 1000 / 2000 / 4000 / **8000 Hz** 硬件轮询率直写。
-- **Onboard Analog Profile Slots (`0x05/0x04`)**：一键切换 Factory Default / FPS Rapid Trigger / Analog WASD / Racing / High Sensitivity。
+- **Onboard Analog Profile Slots (`0x05/0x04`)**：一键切换 Custom Slot 1 / Factory Default / FPS Rapid Trigger / Analog WASD / Racing / High Sensitivity。
 - **Game Mode (`0x03/0x00`) & Backlight Chroma RGB (`0x0F/0x02`, `0x0F/0x04`)**：屏蔽 Win 键 + 亮度与全套内置灯效（含左右波浪、按键响应、星光闪烁）。
 
 ### 3. Razer Basilisk V3 Pro 35K (`0x1532:0x00CC` Wired / `0x00CD` 2.4GHz · Wireless Mouse)

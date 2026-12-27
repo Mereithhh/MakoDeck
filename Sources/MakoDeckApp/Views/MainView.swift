@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct MainView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     var body: some View {
         ZStack {
@@ -25,6 +25,20 @@ struct MainView: View {
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: vm.statusBanner)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: vm.lastError)
+        .onAppear { vm.isMainWindowVisible = true }
+        .onDisappear { vm.isMainWindowVisible = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in
+            vm.isMainWindowVisible = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) { _ in
+            vm.isMainWindowVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
+            vm.isMainWindowVisible = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in
+            vm.isMainWindowVisible = true
+        }
     }
 
     private var sidebar: some View {
@@ -75,17 +89,14 @@ struct MainView: View {
                         )
                     }
 
-                    // Section 1: Razer Mako X Speaker
+                    // Section 1: All Connected Razer Devices (1 clean entry per device)
                     VStack(alignment: .leading, spacing: 3) {
-                        sidebarGroupLabel("MAKO X · 音箱", online: vm.snapshot.isConnected)
-                        ForEach(MakoNavTab.makoSpeakerTabs) { tab in
-                            navButton(tab)
-                        }
-                    }
-
-                    // Section 2: Peripherals (Keyboard, Mouse, Mic)
-                    VStack(alignment: .leading, spacing: 3) {
-                        sidebarGroupLabel("雷蛇外设", online: vm.huntsman.isConnected || vm.basilisk.isConnected || vm.seiren.isConnected)
+                        sidebarGroupLabel("雷蛇设备", online: vm.snapshot.isConnected || vm.huntsman.isConnected || vm.basilisk.isConnected || vm.seiren.isConnected)
+                        navButton(
+                            .makoSpeaker,
+                            trailingBadge: vm.snapshot.isConnected ? vm.snapshot.audioSource.shortName : nil,
+                            trailingColor: vm.snapshot.autoSleepEnabled ? RazerTheme.warningAmber : RazerTheme.acidGreen
+                        )
                         navButton(
                             .huntsmanKeyboard,
                             trailingBadge: vm.huntsman.isConnected ? "\(vm.huntsman.pollingRateHz >= 1000 ? "\(vm.huntsman.pollingRateHz / 1000)K" : "\(vm.huntsman.pollingRateHz)")" : nil,
@@ -237,29 +248,12 @@ struct MainView: View {
 
     private var contentArea: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                if MakoNavTab.makoSpeakerTabs.contains(vm.selectedTab) {
-                    MakoSpeakerStageView(
-                        previewZones: vm.previewZones,
-                        brightness: Double(vm.snapshot.chroma.brightness) / 255.0,
-                        isConnected: vm.snapshot.isConnected,
-                        audioSource: vm.snapshot.audioSource,
-                        autoSleepEnabled: vm.snapshot.autoSleepEnabled,
-                        powerStatus: vm.snapshot.powerStatus
-                    )
-                }
-
+            VStack(spacing: 14) {
                 switch vm.selectedTab {
                 case .chromaSync:
                     ChromaSyncView(vm: vm)
-                case .dashboard:
-                    DashboardView(vm: vm)
-                case .chroma:
-                    ChromaView(vm: vm)
-                case .equalizer:
-                    EqualizerView(vm: vm)
-                case .power:
-                    PowerView(vm: vm)
+                case .makoSpeaker:
+                    MakoSpeakerView(vm: vm)
                 case .seirenMic:
                     SeirenMicView(vm: vm)
                 case .basiliskMouse:
@@ -272,9 +266,9 @@ struct MainView: View {
                     InspectorView(vm: vm)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 20)
-            .padding(.bottom, 26)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

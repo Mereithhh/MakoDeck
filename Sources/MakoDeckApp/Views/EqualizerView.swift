@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct EqualizerView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     var body: some View {
         VStack(spacing: 16) {
@@ -86,14 +86,7 @@ struct EqualizerView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(isCurrent ? RazerTheme.acidGreen : RazerTheme.bgCardElevated)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(isCurrent ? RazerTheme.acidGreen : Color.white.opacity(0.08), lineWidth: 1)
-                                        )
-                                )
+                                .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: isCurrent, cornerRadius: 10)
                             }
                             .buttonStyle(.plain)
                         }

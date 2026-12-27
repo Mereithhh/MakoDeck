@@ -1,6 +1,7 @@
 import Foundation
 
 public enum HuntsmanProfileSlot: UInt8, CaseIterable, Identifiable, Codable, Sendable {
+    case onboardCustom1 = 1
     case factoryDefault = 2
     case fpsRapidTrigger = 3
     case analogWASD = 4
@@ -11,6 +12,7 @@ public enum HuntsmanProfileSlot: UInt8, CaseIterable, Identifiable, Codable, Sen
 
     public var displayName: String {
         switch self {
+        case .onboardCustom1:  return "Custom Slot 1"
         case .factoryDefault:  return "Factory Default"
         case .fpsRapidTrigger: return "FPS Rapid Trigger"
         case .analogWASD:      return "Analog WASD"
@@ -21,6 +23,7 @@ public enum HuntsmanProfileSlot: UInt8, CaseIterable, Identifiable, Codable, Sen
 
     public var subtitle: String {
         switch self {
+        case .onboardCustom1:  return "当前自定义板载档"
         case .factoryDefault:  return "2.0mm 标准触发"
         case .fpsRapidTrigger: return "1.2mm + 快速触发"
         case .analogWASD:      return "模拟摇杆线性移动"
@@ -35,7 +38,8 @@ public struct HuntsmanV3ProSnapshot: Equatable, Sendable {
     public var firmwareVersion: String = "—"
     public var serialNumber: String = "—"
 
-    // 8KHz HyperPolling & Gaming Controls
+    // 8KHz HyperPolling, Device Mode & Gaming Controls
+    public var deviceMode: HuntsmanDeviceMode = .normal
     public var pollingRateHz: Int = 1000
     public var gameModeEnabled: Bool = false
     public var activeProfileSlot: HuntsmanProfileSlot = .factoryDefault
@@ -123,10 +127,159 @@ public final class HuntsmanV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
         MakoProtocol.Command(name: "Set Active Profile Slot (\(slot.displayName))", dataSize: 1, commandClass: 0x05, commandID: 0x04, args: [slot.rawValue])
     }
 
+    // MARK: - Device Mode (Normal Onboard Hardware vs Synapse Driver Mode)
+
+    public static func getDeviceMode() -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Get Device Mode", dataSize: 2, commandClass: 0x00, commandID: 0x84, args: [0x00, 0x00])
+    }
+
+    public static func setDeviceMode(_ mode: HuntsmanDeviceMode) -> MakoProtocol.Command {
+        MakoProtocol.Command(name: "Set Device Mode (\(mode.displayName))", dataSize: 2, commandClass: 0x00, commandID: 0x04, args: [mode.rawValue, 0x00])
+    }
+
+    // MARK: - Onboard Key & Dial Remapping (Class 0x02, Verified Live)
+
+    public static func getSingleAnalogKeyAssignment(profileId: UInt8, keyId: UInt8, layer: HuntsmanKeyLayer = .normal) -> MakoProtocol.Command {
+        MakoProtocol.Command(
+            name: "Get Key #\(keyId) (P\(profileId)/\(layer == .normal ? "N" : "Fn"))",
+            dataSize: 10,
+            commandClass: 0x02,
+            commandID: 0x92,
+            args: [profileId, keyId, layer.rawValue]
+        )
+    }
+
+    public static func setSingleAnalogKeyAssignment(_ assignment: HuntsmanKeyAssignment) -> MakoProtocol.Command {
+        let encoded = assignment.action.encode()
+        var args: [UInt8] = [
+            assignment.profileId,
+            assignment.keyId,
+            assignment.layer.rawValue,
+            assignment.thresholdL,
+            assignment.thresholdH,
+            encoded.fnId,
+            encoded.dataSize
+        ]
+        args.append(contentsOf: encoded.data)
+        let dataSize = UInt8(max(10, args.count))
+        return MakoProtocol.Command(
+            name: "Set Key #\(assignment.keyId) -> \(assignment.action.shortBadge)",
+            dataSize: dataSize,
+            commandClass: 0x02,
+            commandID: 0x12,
+            args: args
+        )
+    }
+
+    public static func parseSingleAnalogKeyAssignment(_ data: [UInt8]) -> HuntsmanKeyAssignment? {
+        guard data.count >= 7 else { return nil }
+        let profileId = data[0]
+        let keyId = data[1]
+        let layer = HuntsmanKeyLayer(rawValue: data[2]) ?? .normal
+        let thrL = data[3]
+        let thrH = data[4]
+        let fnId = data[5]
+        let sz = data[6]
+        let payload = data.count > 7 ? Array(data[7..<min(data.count, 7 + Int(sz))]) : []
+        let action = HuntsmanKeyAction.decode(fnId: fnId, dataSize: sz, data: payload)
+        return HuntsmanKeyAssignment(
+            profileId: profileId,
+            keyId: keyId,
+            layer: layer,
+            thresholdL: thrL,
+            thresholdH: thrH,
+            action: action
+        )
+    }
+
+    public static func getKeyAssignmentList(profileId: UInt8, layer: HuntsmanKeyLayer = .normal, offset: UInt8) -> MakoProtocol.Command {
+        MakoProtocol.Command(
+            name: "Get Key List (P\(profileId) @\(offset))",
+            dataSize: 80,
+            commandClass: 0x02,
+            commandID: 0x8F,
+            args: [profileId, layer.rawValue, offset, 0x00]
+        )
+    }
+
+    public static func parseKeyAssignmentList(_ data: [UInt8]) -> [UInt8: HuntsmanKeyAction] {
+        guard data.count >= 10 else { return [:] }
+        var map: [UInt8: HuntsmanKeyAction] = [:]
+        var idx = 2
+        while idx + 7 < data.count {
+            let keyId = data[idx]
+            if keyId != 0 {
+                let fnId = data[idx + 1]
+                let sz = min(data[idx + 2], 5)
+                let payload = Array(data[(idx + 3)..<min(data.count, idx + 3 + Int(sz))])
+                map[keyId] = HuntsmanKeyAction.decode(fnId: fnId, dataSize: sz, data: payload)
+            }
+            idx += 8
+        }
+        return map
+    }
+
+    // MARK: - Per-Key Analog Optical Actuation Point & Rapid Trigger (Class 0x02, 0x99/0x19 & 0x9A/0x1A)
+
+    public static func getAnalogActuationPoint(profileId: UInt8, keyId: UInt8) -> MakoProtocol.Command {
+        MakoProtocol.Command(
+            name: "Get Actuation #\(keyId)",
+            dataSize: 7,
+            commandClass: 0x02,
+            commandID: 0x99,
+            args: [0x00, profileId, keyId, 0x00, 0x00, 0x00, 0x00]
+        )
+    }
+
+    public static func setAnalogActuationPoint(profileId: UInt8, keyId: UInt8, actuationMm: Double) -> MakoProtocol.Command {
+        let clampedL = max(0.1, min(4.0, actuationMm))
+        let clampedH = max(0.1, clampedL - 0.1)
+        let rawH = HuntsmanAnalogKeyTuning.mmToFirmware(clampedH)
+        let rawL = HuntsmanAnalogKeyTuning.mmToFirmware(clampedL)
+        return MakoProtocol.Command(
+            name: String(format: "Set Actuation #%d (%.1fmm)", keyId, clampedL),
+            dataSize: 7,
+            commandClass: 0x02,
+            commandID: 0x19,
+            args: [
+                0x00, profileId, keyId,
+                UInt8((rawH >> 8) & 0xFF), UInt8(rawH & 0xFF),
+                UInt8((rawL >> 8) & 0xFF), UInt8(rawL & 0xFF)
+            ]
+        )
+    }
+
+    public static func getAnalogRapidTrigger(profileId: UInt8, keyId: UInt8) -> MakoProtocol.Command {
+        MakoProtocol.Command(
+            name: "Get Rapid Trigger #\(keyId)",
+            dataSize: 8,
+            commandClass: 0x02,
+            commandID: 0x9A,
+            args: [0x00, profileId, keyId, 0x00, 0x00, 0x00, 0x00, 0x00]
+        )
+    }
+
+    public static func setAnalogRapidTrigger(profileId: UInt8, keyId: UInt8, enabled: Bool, upMm: Double, downMm: Double) -> MakoProtocol.Command {
+        let rawUp = HuntsmanAnalogKeyTuning.mmToFirmware(max(0.1, min(1.0, upMm)))
+        let rawDn = HuntsmanAnalogKeyTuning.mmToFirmware(max(0.1, min(1.0, downMm)))
+        return MakoProtocol.Command(
+            name: String(format: "Set Rapid Trigger #%d (%@ %.1fmm)", keyId, enabled ? "ON" : "OFF", upMm),
+            dataSize: 8,
+            commandClass: 0x02,
+            commandID: 0x1A,
+            args: [
+                0x00, profileId, keyId,
+                enabled ? 1 : 0,
+                UInt8((rawUp >> 8) & 0xFF), UInt8(rawUp & 0xFF),
+                UInt8((rawDn >> 8) & 0xFF), UInt8(rawDn & 0xFF)
+            ]
+        )
+    }
+
     // MARK: - Live Hardware Operations
 
-    private func send(_ cmd: MakoProtocol.Command, logPacket: Bool = true) async throws -> MakoProtocol.Response {
-        try await usb.send(deviceLabel: "Huntsman V3 Pro", productID: Self.productID, interfaceIndex: Self.controlInterface, command: cmd, logPacket: logPacket)
+    private func send(_ cmd: MakoProtocol.Command, delayUsec: UInt32 = 32_000, logPacket: Bool = true) async throws -> MakoProtocol.Response {
+        try await usb.send(deviceLabel: "Huntsman V3 Pro", productID: Self.productID, interfaceIndex: Self.controlInterface, command: cmd, delayUsec: delayUsec, logPacket: logPacket)
     }
 
     public func readSnapshot() async -> HuntsmanV3ProSnapshot {
@@ -139,6 +292,9 @@ public final class HuntsmanV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
         }
         if let r = try? await send(MakoProtocol.getSerialNumber()), r.isSuccess {
             snap.serialNumber = MakoProtocol.parseSerialNumber(r.data)
+        }
+        if let r = try? await send(Self.getDeviceMode()), r.isSuccess, let modeByte = r.data.first {
+            snap.deviceMode = HuntsmanDeviceMode(rawValue: modeByte) ?? .normal
         }
         if let r = try? await send(Self.getHighSpeedPollingRate()), r.isSuccess {
             snap.pollingRateHz = Self.parseHighSpeedPollingRate(r.data)
@@ -160,6 +316,101 @@ public final class HuntsmanV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
             }
         }
         return snap
+    }
+
+    public func setDeviceMode(_ mode: HuntsmanDeviceMode) async throws {
+        let resp = try await send(Self.setDeviceMode(mode))
+        guard resp.isSuccess else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+    }
+
+    /// Reads the entire profile keymap (all TKL keys + top-right dial & dedicated buttons) in ~0.4s.
+    public func readAllKeyAssignments(profileId: UInt8, layer: HuntsmanKeyLayer) async -> [UInt8: HuntsmanKeyAction] {
+        var result: [UInt8: HuntsmanKeyAction] = [:]
+        guard isConnected else { return result }
+
+        for page in 0..<18 {
+            let offset = UInt8(page * 9)
+            guard let resp = try? await send(Self.getKeyAssignmentList(profileId: profileId, layer: layer, offset: offset), delayUsec: 18_000, logPacket: false),
+                  resp.isSuccess else { break }
+            let chunk = Self.parseKeyAssignmentList(resp.data)
+            if chunk.isEmpty { break }
+            for (k, v) in chunk { result[k] = v }
+        }
+
+        // Always read top-right dial & dedicated buttons explicitly (some sit past page 17)
+        let extraKeys: [UInt8] = [200, 201, 202, 204, 205, 206, 214, 215, 216]
+        for keyId in extraKeys {
+            if let resp = try? await send(Self.getSingleAnalogKeyAssignment(profileId: profileId, keyId: keyId, layer: layer), delayUsec: 16_000, logPacket: false),
+               resp.isSuccess,
+               let parsed = Self.parseSingleAnalogKeyAssignment(resp.data) {
+                result[keyId] = parsed.action
+            }
+        }
+        return result
+    }
+
+    public func readSingleKeyAssignment(profileId: UInt8, keyId: UInt8, layer: HuntsmanKeyLayer) async throws -> HuntsmanKeyAssignment {
+        let resp = try await send(Self.getSingleAnalogKeyAssignment(profileId: profileId, keyId: keyId, layer: layer), delayUsec: 22_000)
+        guard resp.isSuccess, let parsed = Self.parseSingleAnalogKeyAssignment(resp.data) else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+        return parsed
+    }
+
+    /// Writes a single key or dial/button assignment into onboard keyboard memory, preserving its existing analog thresholds.
+    public func writeKeyAction(profileId: UInt8, keyId: UInt8, layer: HuntsmanKeyLayer, action: HuntsmanKeyAction) async throws -> HuntsmanKeyAssignment {
+        var thrL: UInt8 = 0x7F
+        var thrH: UInt8 = 0x79
+        if let existing = try? await readSingleKeyAssignment(profileId: profileId, keyId: keyId, layer: layer) {
+            thrL = existing.thresholdL
+            thrH = existing.thresholdH
+        }
+        let target = HuntsmanKeyAssignment(
+            profileId: profileId,
+            keyId: keyId,
+            layer: layer,
+            thresholdL: thrL,
+            thresholdH: thrH,
+            action: action
+        )
+        let resp = try await send(Self.setSingleAnalogKeyAssignment(target), delayUsec: 28_000)
+        guard resp.isSuccess else {
+            throw MakoHIDError.deviceReturnedError(resp.status)
+        }
+        return target
+    }
+
+    public func readAnalogKeyTuning(profileId: UInt8, keyId: UInt8) async -> HuntsmanAnalogKeyTuning? {
+        guard isConnected else { return nil }
+        var tuning = HuntsmanAnalogKeyTuning(keyId: keyId)
+        var gotAny = false
+        if let r = try? await send(Self.getAnalogActuationPoint(profileId: profileId, keyId: keyId), delayUsec: 20_000, logPacket: false),
+           r.isSuccess, r.data.count >= 7 {
+            let rawL = (UInt16(r.data[5]) << 8) | UInt16(r.data[6])
+            if rawL > 0 {
+                tuning.actuationMm = HuntsmanAnalogKeyTuning.firmwareToMm(rawL)
+                gotAny = true
+            }
+        }
+        if let r = try? await send(Self.getAnalogRapidTrigger(profileId: profileId, keyId: keyId), delayUsec: 20_000, logPacket: false),
+           r.isSuccess, r.data.count >= 8 {
+            tuning.rapidTriggerEnabled = r.data[3] != 0
+            let rawUp = (UInt16(r.data[4]) << 8) | UInt16(r.data[5])
+            let rawDn = (UInt16(r.data[6]) << 8) | UInt16(r.data[7])
+            if rawUp > 0 { tuning.rapidTriggerUpMm = HuntsmanAnalogKeyTuning.firmwareToMm(rawUp) }
+            if rawDn > 0 { tuning.rapidTriggerDownMm = HuntsmanAnalogKeyTuning.firmwareToMm(rawDn) }
+            gotAny = true
+        }
+        return gotAny ? tuning : nil
+    }
+
+    public func writeAnalogKeyTuning(profileId: UInt8, tuning: HuntsmanAnalogKeyTuning) async throws {
+        let r1 = try await send(Self.setAnalogActuationPoint(profileId: profileId, keyId: tuning.keyId, actuationMm: tuning.actuationMm), delayUsec: 24_000)
+        guard r1.isSuccess else { throw MakoHIDError.deviceReturnedError(r1.status) }
+        let r2 = try await send(Self.setAnalogRapidTrigger(profileId: profileId, keyId: tuning.keyId, enabled: tuning.rapidTriggerEnabled, upMm: tuning.rapidTriggerUpMm, downMm: tuning.rapidTriggerDownMm), delayUsec: 24_000)
+        guard r2.isSuccess else { throw MakoHIDError.deviceReturnedError(r2.status) }
     }
 
     public func setBrightness(_ brightness: UInt8) async throws {

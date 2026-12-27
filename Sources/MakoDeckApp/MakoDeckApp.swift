@@ -3,7 +3,7 @@ import AppKit
 
 @main
 struct MakoDeckApp: App {
-    @StateObject private var vm = MakoViewModel()
+    @State private var vm = MakoViewModel()
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)

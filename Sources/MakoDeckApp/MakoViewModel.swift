@@ -1,17 +1,15 @@
 import Foundation
 import SwiftUI
+import Observation
 import ServiceManagement
 import MakoCore
 
 enum MakoNavTab: String, CaseIterable, Identifiable {
-    case chromaSync = "全设备 Chroma 同步"
-    case dashboard = "总控台"
-    case chroma = "音箱 10 区灯效"
-    case equalizer = "10 段均衡器"
-    case power = "电源与防休眠"
-    case seirenMic = "Seiren V3 Mini"
-    case basiliskMouse = "Basilisk V3 Pro 35K"
+    case chromaSync = "全桌面 Chroma 同步"
+    case makoSpeaker = "Mako X 音箱"
     case huntsmanKeyboard = "Huntsman V3 Pro 8K"
+    case basiliskMouse = "Basilisk V3 Pro 35K"
+    case seirenMic = "Seiren V3 Mini"
     case deviceHub = "设备与插件"
     case inspector = "HID 调试台"
 
@@ -20,19 +18,32 @@ enum MakoNavTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .chromaSync: return "sparkles.rectangle.stack.fill"
-        case .dashboard: return "gauge.with.dots.needle.67percent"
-        case .chroma: return "light.strip.2.fill"
-        case .equalizer: return "slider.vertical.3"
-        case .power: return "bolt.shield"
-        case .seirenMic: return "mic.fill"
-        case .basiliskMouse: return "computermouse.fill"
+        case .makoSpeaker: return "hifispeaker.2.fill"
         case .huntsmanKeyboard: return "keyboard.fill"
+        case .basiliskMouse: return "computermouse.fill"
+        case .seirenMic: return "mic.fill"
         case .deviceHub: return "puzzlepiece.extension.fill"
         case .inspector: return "terminal"
         }
     }
+}
 
-    static let makoSpeakerTabs: [MakoNavTab] = [.dashboard, .chroma, .equalizer, .power]
+enum MakoSpeakerSubTab: String, CaseIterable, Identifiable {
+    case overview = "总控与场景"
+    case chroma = "10 区灯效"
+    case equalizer = "10 段均衡器"
+    case power = "电源与防休眠"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .overview: return "gauge.with.dots.needle.67percent"
+        case .chroma: return "light.strip.2.fill"
+        case .equalizer: return "slider.vertical.3"
+        case .power: return "bolt.shield.fill"
+        }
+    }
 }
 
 enum UnifiedChromaEffect: String, CaseIterable, Identifiable {
@@ -157,68 +168,79 @@ struct MakoSmartScene: Identifiable {
     let brightness: UInt8
 }
 
+@Observable
 @MainActor
-final class MakoViewModel: ObservableObject {
-    @Published var selectedTab: MakoNavTab = .chromaSync
-    @Published var isBusy: Bool = false
-    @Published var statusBanner: String?
-    @Published var lastError: String?
+final class MakoViewModel {
+    var selectedTab: MakoNavTab = .chromaSync {
+        didSet { updatePreviewTickerState() }
+    }
+    var makoSpeakerSubTab: MakoSpeakerSubTab = .overview
+    var isMainWindowVisible: Bool = true {
+        didSet { updatePreviewTickerState() }
+    }
+    var isBusy: Bool = false
+    var statusBanner: String?
+    var lastError: String?
 
     // Pluggable Multi-Device Discovery
-    @Published var discoveredDevices: [DiscoveredRazerDevice] = []
-    @Published var inspectorTargetPID: Int = MakoProtocol.productID
+    var discoveredDevices: [DiscoveredRazerDevice] = []
+    var inspectorTargetPID: Int = MakoProtocol.productID
 
     // Unified Chroma Sync State
-    @Published var syncIncludeMako: Bool = true
-    @Published var syncIncludeHuntsman: Bool = true
-    @Published var syncIncludeBasilisk: Bool = true
-    @Published var syncMasterBrightness: UInt8 = 204
-    @Published var syncEffect: UnifiedChromaEffect = .spectrum
-    @Published var syncPrimaryColor: MakoRGB = .razerGreen
-    @Published var syncSecondaryColor: MakoRGB = .cyberCyan
-    @Published var syncBreathingRandom: Bool = false
-    private var lastNonZeroMasterBrightness: UInt8 = 204
+    var syncIncludeMako: Bool = true
+    var syncIncludeHuntsman: Bool = true
+    var syncIncludeBasilisk: Bool = true
+    var syncMasterBrightness: UInt8 = 204
+    var syncEffect: UnifiedChromaEffect = .spectrum
+    var syncPrimaryColor: MakoRGB = .razerGreen
+    var syncSecondaryColor: MakoRGB = .cyberCyan
+    var syncBreathingRandom: Bool = false
+    @ObservationIgnored private var lastNonZeroMasterBrightness: UInt8 = 204
 
     // Device 1: Razer Mako X (Speaker)
-    @Published var snapshot: MakoDeviceSnapshot = .init()
-    @Published var macOutputs: [MacAudioOutputDevice] = []
-    @Published var macVolume: Double = 0.5
-    @Published var macMuted: Bool = false
-    @Published var softwareEffect: MakoSoftwareChromaEffect = .none
-    @Published var previewZones: [MakoRGB] = Array(repeating: .razerGreen, count: 10)
-    @Published var selectedZoneIndex: Int = 0
-    @Published var lastNonZeroBrightness: UInt8 = 178
-    @Published var keepAliveEnabled: Bool = false
+    var snapshot: MakoDeviceSnapshot = .init()
+    var macOutputs: [MacAudioOutputDevice] = []
+    var macVolume: Double = 0.5
+    var macMuted: Bool = false
+    var softwareEffect: MakoSoftwareChromaEffect = .none
+    var previewZones: [MakoRGB] = Array(repeating: .razerGreen, count: 10)
+    var selectedZoneIndex: Int = 0
+    var lastNonZeroBrightness: UInt8 = 178
+    var keepAliveEnabled: Bool = false
 
     // Device 2: Razer Seiren V3 Mini (Microphone)
-    @Published var seiren: SeirenV3MiniSnapshot = .init()
-    @Published var macInputs: [MacAudioInputDevice] = []
-    @Published var isMicMonitoring: Bool = false
-    @Published var micLevelNormalized: Double = 0
-    @Published var micPeakDB: Double = -60
+    var seiren: SeirenV3MiniSnapshot = .init()
+    var macInputs: [MacAudioInputDevice] = []
+    var isMicMonitoring: Bool = false
+    var micLevelNormalized: Double = 0
+    var micPeakDB: Double = -60
 
     // Device 3: Razer Basilisk V3 Pro 35K (Mouse)
-    @Published var basilisk: BasiliskV3ProSnapshot = .init()
+    var basilisk: BasiliskV3ProSnapshot = .init()
 
     // Device 4: Razer Huntsman V3 Pro Tenkeyless 8KHz (Keyboard)
-    @Published var huntsman: HuntsmanV3ProSnapshot = .init()
+    var huntsman: HuntsmanV3ProSnapshot = .init()
+    var huntsmanKeyLayer: HuntsmanKeyLayer = .normal
+    var huntsmanKeyMap: [UInt8: HuntsmanKeyAction] = [:]
+    var huntsmanSelectedKeyId: UInt8 = 204 // Digital Dial Up by default
+    var huntsmanSelectedAnalogTuning: HuntsmanAnalogKeyTuning?
+    var huntsmanKeymapLoading: Bool = false
 
     // System & Inspector
-    @Published var launchAtLogin: Bool = false
-    @Published var packetLogs: [MakoPacketLogEntry] = []
+    var launchAtLogin: Bool = false
+    var packetLogs: [MakoPacketLogEntry] = []
 
-    let client = MakoHIDClient()
-    let razerBus = RazerHIDBus()
-    let usb90 = RazerUSB90Client()
-    private lazy var seirenDriver = SeirenV3MiniDriver(bus: razerBus)
-    private lazy var basiliskDriver = BasiliskV3ProDriver(usb: usb90)
-    private lazy var huntsmanDriver = HuntsmanV3ProDriver(usb: usb90)
-    private let keepAliveEngine = KeepAliveEngine()
-    private let micMonitor = MicLevelMonitor()
-    private var animationTask: Task<Void, Never>?
-    private var previewTickerTask: Task<Void, Never>?
-    private var seirenPollTask: Task<Void, Never>?
-    private var animationPhase: Double = 0
+    @ObservationIgnored let client = MakoHIDClient()
+    @ObservationIgnored let razerBus = RazerHIDBus()
+    @ObservationIgnored let usb90 = RazerUSB90Client()
+    @ObservationIgnored private lazy var seirenDriver = SeirenV3MiniDriver(bus: razerBus)
+    @ObservationIgnored private lazy var basiliskDriver = BasiliskV3ProDriver(usb: usb90)
+    @ObservationIgnored private lazy var huntsmanDriver = HuntsmanV3ProDriver(usb: usb90)
+    @ObservationIgnored private let keepAliveEngine = KeepAliveEngine()
+    @ObservationIgnored private let micMonitor = MicLevelMonitor()
+    @ObservationIgnored private var animationTask: Task<Void, Never>?
+    @ObservationIgnored private var seirenPollTask: Task<Void, Never>?
+    @ObservationIgnored private var throttledTasks: [String: Task<Void, Never>] = [:]
 
     static let smartScenes: [MakoSmartScene] = [
         MakoSmartScene(
@@ -289,14 +311,13 @@ final class MakoViewModel: ObservableObject {
         client.startMonitoring()
         razerBus.startMonitoring()
         refreshMacAudio()
-        startPreviewTicker()
+        updatePreviewTickerState()
         startSeirenHardwareSync()
         Task { await refreshAll() }
     }
 
     deinit {
         animationTask?.cancel()
-        previewTickerTask?.cancel()
         seirenPollTask?.cancel()
         keepAliveEngine.stop()
         micMonitor.stop()
@@ -324,8 +345,8 @@ final class MakoViewModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.packetLogs.insert(entry, at: 0)
-                if self.packetLogs.count > 180 {
-                    self.packetLogs.removeLast(self.packetLogs.count - 180)
+                if self.packetLogs.count > 60 {
+                    self.packetLogs.removeLast(self.packetLogs.count - 60)
                 }
             }
         }
@@ -371,7 +392,7 @@ final class MakoViewModel: ObservableObject {
             let snap = try await client.readFullSnapshot()
             snapshot = snap
             if snap.chroma.brightness > 0 { lastNonZeroBrightness = snap.chroma.brightness }
-            syncPreviewFromHardware()
+            updatePreviewTickerState()
         } catch {
             // Device may simply be unplugged
         }
@@ -388,6 +409,9 @@ final class MakoViewModel: ObservableObject {
 
     func refreshHuntsman() async {
         huntsman = await huntsmanDriver.readSnapshot()
+        if huntsman.isConnected {
+            await refreshHuntsmanKeymap()
+        }
     }
 
     func refreshMacAudio() {
@@ -413,7 +437,7 @@ final class MakoViewModel: ObservableObject {
             basilisk.brightnessUnderglow = value
         }
 
-        runHardwareTask(statusOK: nil) {
+        scheduleThrottled(key: "syncBrightness", delayMs: 55) {
             if self.syncIncludeMako && self.snapshot.isConnected {
                 _ = try? await self.client.send(MakoProtocol.setChromaBrightness(value))
             }
@@ -580,9 +604,11 @@ final class MakoViewModel: ObservableObject {
         if idx >= 0 && idx < basilisk.dpiStages.count {
             basilisk.dpiStages[idx] = clamped
         }
-        runHardwareTask(statusOK: "Basilisk DPI 已设为 \(clamped)") {
+        let stagesCopy = basilisk.dpiStages
+        let activeStageCopy = basilisk.activeDPIStage
+        scheduleThrottled(key: "basiliskDPI", delayMs: 55, statusOK: "Basilisk DPI 已设为 \(clamped)") {
             _ = try await self.basiliskDriver.execute(BasiliskV3ProDriver.setDPI(x: clamped, y: clamped))
-            _ = try? await self.basiliskDriver.execute(BasiliskV3ProDriver.setDPIStages(activeStage: self.basilisk.activeDPIStage, stages: self.basilisk.dpiStages))
+            _ = try? await self.basiliskDriver.execute(BasiliskV3ProDriver.setDPIStages(activeStage: activeStageCopy, stages: stagesCopy))
         }
     }
 
@@ -648,7 +674,7 @@ final class MakoViewModel: ObservableObject {
         case 0x0A: basilisk.brightnessUnderglow = value
         default: break
         }
-        runHardwareTask(statusOK: nil) {
+        scheduleThrottled(key: "basiliskBr_\(region)", delayMs: 55) {
             try await self.basiliskDriver.setRegionBrightness(region: region, brightness: value)
         }
     }
@@ -681,12 +707,116 @@ final class MakoViewModel: ObservableObject {
         huntsman.activeProfileSlot = slot
         runHardwareTask(statusOK: "已切换键盘板载光轴配置：\(slot.displayName)") {
             _ = try await self.huntsmanDriver.execute(HuntsmanV3ProDriver.setActiveProfileSlot(slot))
+            await self.refreshHuntsmanKeymap()
+        }
+    }
+
+    func setHuntsmanDeviceMode(_ mode: HuntsmanDeviceMode) {
+        huntsman.deviceMode = mode
+        runHardwareTask(statusOK: mode == .normal ? "已切换为板载硬件模式，滚轮与自定义按键原生生效" : "已切换键盘模式：\(mode.displayName)") {
+            try await self.huntsmanDriver.setDeviceMode(mode)
+            if let r = try? await self.huntsmanDriver.execute(HuntsmanV3ProDriver.getDeviceMode()),
+               r.isSuccess, let b = r.data.first, let confirmed = HuntsmanDeviceMode(rawValue: b) {
+                self.huntsman.deviceMode = confirmed
+            }
+        }
+    }
+
+    func setHuntsmanKeyLayer(_ layer: HuntsmanKeyLayer) {
+        huntsmanKeyLayer = layer
+        Task { await refreshHuntsmanKeymap() }
+    }
+
+    func refreshHuntsmanKeymap() async {
+        guard huntsman.isConnected else { return }
+        huntsmanKeymapLoading = true
+        defer { huntsmanKeymapLoading = false }
+        let prof = huntsman.activeProfileSlot.rawValue
+        let map = await huntsmanDriver.readAllKeyAssignments(profileId: prof, layer: huntsmanKeyLayer)
+        if !map.isEmpty {
+            huntsmanKeyMap = map
+        }
+        await refreshSelectedKeyAnalogTuning()
+    }
+
+    func selectHuntsmanKey(_ keyId: UInt8) {
+        huntsmanSelectedKeyId = keyId
+        Task { @MainActor in
+            guard huntsman.isConnected else { return }
+            let prof = huntsman.activeProfileSlot.rawValue
+            if let live = try? await huntsmanDriver.readSingleKeyAssignment(profileId: prof, keyId: keyId, layer: huntsmanKeyLayer) {
+                huntsmanKeyMap[keyId] = live.action
+            }
+            await refreshSelectedKeyAnalogTuning()
+        }
+    }
+
+    private func refreshSelectedKeyAnalogTuning() async {
+        guard huntsman.isConnected else {
+            huntsmanSelectedAnalogTuning = nil
+            return
+        }
+        if let meta = HuntsmanTKLKeyCatalog.key(for: huntsmanSelectedKeyId), meta.isAnalogOptical {
+            huntsmanSelectedAnalogTuning = await huntsmanDriver.readAnalogKeyTuning(
+                profileId: huntsman.activeProfileSlot.rawValue,
+                keyId: huntsmanSelectedKeyId
+            )
+        } else {
+            huntsmanSelectedAnalogTuning = nil
+        }
+    }
+
+    func assignHuntsmanKey(keyId: UInt8, action: HuntsmanKeyAction) {
+        let prof = huntsman.activeProfileSlot.rawValue
+        let layer = huntsmanKeyLayer
+        let keyLabel = HuntsmanTKLKeyCatalog.key(for: keyId)?.detailName ?? "按键 #\(keyId)"
+        huntsmanKeyMap[keyId] = action
+        runHardwareTask(statusOK: "已写入硬件：\(keyLabel) → \(action.displayName)") {
+            if self.huntsman.deviceMode != .normal {
+                try await self.huntsmanDriver.setDeviceMode(.normal)
+                self.huntsman.deviceMode = .normal
+            }
+            let written = try await self.huntsmanDriver.writeKeyAction(profileId: prof, keyId: keyId, layer: layer, action: action)
+            self.huntsmanKeyMap[keyId] = written.action
+        }
+    }
+
+    func resetHuntsmanKeyToDefault(_ keyId: UInt8) {
+        guard let meta = HuntsmanTKLKeyCatalog.key(for: keyId) else { return }
+        assignHuntsmanKey(keyId: keyId, action: meta.defaultAction)
+    }
+
+    func applyHuntsmanDialPreset(up: HuntsmanKeyAction, down: HuntsmanKeyAction, click: HuntsmanKeyAction, name: String) {
+        let prof = huntsman.activeProfileSlot.rawValue
+        let layer = huntsmanKeyLayer
+        huntsmanKeyMap[204] = up
+        huntsmanKeyMap[206] = down
+        huntsmanKeyMap[200] = click
+        runHardwareTask(statusOK: "滚轮已设为「\(name)」并切换至板载硬件模式") {
+            if self.huntsman.deviceMode != .normal {
+                try await self.huntsmanDriver.setDeviceMode(.normal)
+                self.huntsman.deviceMode = .normal
+            }
+            _ = try await self.huntsmanDriver.writeKeyAction(profileId: prof, keyId: 204, layer: layer, action: up)
+            _ = try await self.huntsmanDriver.writeKeyAction(profileId: prof, keyId: 206, layer: layer, action: down)
+            _ = try await self.huntsmanDriver.writeKeyAction(profileId: prof, keyId: 200, layer: layer, action: click)
+        }
+    }
+
+    func saveHuntsmanAnalogTuning(_ tuning: HuntsmanAnalogKeyTuning, applyToAll: Bool = false) {
+        huntsmanSelectedAnalogTuning = tuning
+        let prof = huntsman.activeProfileSlot.rawValue
+        var payload = tuning
+        if applyToAll { payload.keyId = 255 }
+        let targetLabel = applyToAll ? "全键盘所有光轴" : (HuntsmanTKLKeyCatalog.key(for: tuning.keyId)?.detailName ?? "按键 #\(tuning.keyId)")
+        runHardwareTask(statusOK: String(format: "已写入光轴：%@ 触发 %.1fmm%@", targetLabel, tuning.actuationMm, tuning.rapidTriggerEnabled ? " · RT 开" : "")) {
+            try await self.huntsmanDriver.writeAnalogKeyTuning(profileId: prof, tuning: payload)
         }
     }
 
     func setHuntsmanBrightness(_ value: UInt8) {
         huntsman.brightness = value
-        runHardwareTask(statusOK: nil) {
+        scheduleThrottled(key: "huntsmanBr", delayMs: 55) {
             try await self.huntsmanDriver.setBrightness(value)
         }
     }
@@ -706,7 +836,15 @@ final class MakoViewModel: ObservableObject {
         seirenPollTask?.cancel()
         seirenPollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                let intervalNs: UInt64
+                if let self {
+                    intervalNs = (self.isMainWindowVisible && self.selectedTab == .seirenMic)
+                        ? 2_500_000_000
+                        : 5_000_000_000
+                } else {
+                    return
+                }
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard let self, self.seiren.isConnected else { continue }
                 if let hwMuted = await self.seirenDriver.readHardwareMuteOnly(),
                    hwMuted != self.seiren.isHardwareMuted {
@@ -891,7 +1029,10 @@ final class MakoViewModel: ObservableObject {
         bands[index] = max(-12, min(12, value))
         snapshot.eqBands = bands
         snapshot.eqPreset = .custom
-        applyCustomEQBands(bands, label: nil)
+        scheduleThrottled(key: "makoEQ", delayMs: 60) {
+            _ = try await self.client.send(MakoProtocol.setEQPreset(.custom))
+            _ = try await self.client.send(MakoProtocol.setEQBands(bands, preset: .custom))
+        }
     }
 
     func applyEQTemplate(_ template: MakoEQCurveTemplate) {
@@ -916,7 +1057,8 @@ final class MakoViewModel: ObservableObject {
     func setBrightness(_ value: UInt8) {
         snapshot.chroma.brightness = value
         if value > 0 { lastNonZeroBrightness = value }
-        runHardwareTask(statusOK: nil) {
+        updatePreviewTickerState()
+        scheduleThrottled(key: "makoBr", delayMs: 55) {
             _ = try await self.client.send(MakoProtocol.setChromaBrightness(value))
         }
     }
@@ -937,7 +1079,7 @@ final class MakoViewModel: ObservableObject {
     func setHardwareChromaMode(_ mode: MakoHardwareChromaMode) {
         stopSoftwareAnimation()
         snapshot.chroma.mode = mode
-        syncPreviewFromHardware()
+        updatePreviewTickerState()
         runHardwareTask(statusOK: "音箱灯效已切换：\(mode.displayName)") {
             switch mode {
             case .off:
@@ -1014,6 +1156,7 @@ final class MakoViewModel: ObservableObject {
 
     private func startSoftwareAnimation(_ effect: MakoSoftwareChromaEffect) {
         animationTask?.cancel()
+        updatePreviewTickerState()
         animationTask = Task { [weak self] in
             guard let self else { return }
             if self.snapshot.isConnected {
@@ -1022,7 +1165,9 @@ final class MakoViewModel: ObservableObject {
             var t: Double = 0
             while !Task.isCancelled {
                 let frame = Self.renderSoftwareFrame(effect: effect, time: t)
-                self.previewZones = frame
+                if self.isMainWindowVisible && (self.selectedTab == .chromaSync || self.selectedTab == .makoSpeaker) {
+                    self.previewZones = frame
+                }
                 if self.snapshot.isConnected {
                     _ = try? await self.client.send(
                         MakoProtocol.setChromaCustomFrame(zones: frame, expectResponse: false),
@@ -1039,43 +1184,34 @@ final class MakoViewModel: ObservableObject {
         animationTask?.cancel()
         animationTask = nil
         softwareEffect = .none
+        updatePreviewTickerState()
     }
 
-    private func startPreviewTicker() {
-        previewTickerTask?.cancel()
-        previewTickerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                self.animationPhase += 0.06
-                if self.softwareEffect == .none {
-                    self.syncPreviewFromHardware()
-                }
-                try? await Task.sleep(nanoseconds: 90_000_000)
-            }
+    func updatePreviewTickerState() {
+        // Hardware Chroma effects run directly in device MCU; keep preview purely event-driven (zero idle timer wakeups).
+        if softwareEffect == .none {
+            syncPreviewFromHardware()
         }
     }
 
     private func syncPreviewFromHardware() {
         let chroma = snapshot.chroma
+        let next: [MakoRGB]
         switch chroma.mode {
         case .off:
-            previewZones = Array(repeating: .off, count: 10)
+            next = Array(repeating: .off, count: 10)
         case .static:
-            previewZones = Array(repeating: chroma.primaryColor, count: 10)
+            next = Array(repeating: chroma.primaryColor, count: 10)
         case .breathing:
-            let pulse = (sin(animationPhase * 1.4) + 1.0) * 0.5
-            let base = chroma.breathingRandom ? Self.hsvColor(h: (animationPhase * 0.08).truncatingRemainder(dividingBy: 1.0), s: 1, v: pulse) : MakoRGB(
-                r: UInt8(Double(chroma.primaryColor.r) * (0.15 + 0.85 * pulse)),
-                g: UInt8(Double(chroma.primaryColor.g) * (0.15 + 0.85 * pulse)),
-                b: UInt8(Double(chroma.primaryColor.b) * (0.15 + 0.85 * pulse))
-            )
-            previewZones = Array(repeating: base, count: 10)
+            let sec = chroma.breathingRandom ? MakoRGB.cyberCyan : chroma.secondaryColor
+            next = (0..<10).map { i in i < 5 ? chroma.primaryColor : sec }
         case .spectrum:
-            let h = (animationPhase * 0.07).truncatingRemainder(dividingBy: 1.0)
-            let c = Self.hsvColor(h: h, s: 1.0, v: 1.0)
-            previewZones = Array(repeating: c, count: 10)
+            next = (0..<10).map { i in Self.hsvColor(h: Double(i) / 10.0, s: 0.95, v: 1.0) }
         case .customFrame:
-            previewZones = chroma.zones
+            next = chroma.zones
+        }
+        if previewZones != next {
+            previewZones = next
         }
     }
 
@@ -1202,6 +1338,21 @@ final class MakoViewModel: ObservableObject {
     }
 
     // MARK: - Helpers
+
+    private func scheduleThrottled(key: String, delayMs: UInt64 = 55, statusOK: String? = nil, _ work: @escaping () async throws -> Void) {
+        throttledTasks[key]?.cancel()
+        throttledTasks[key] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.lastError = nil
+            do {
+                try await work()
+                if let statusOK { self.flashStatus(statusOK) }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
 
     private func runHardwareTask(statusOK: String?, _ work: @escaping () async throws -> Void) {
         Task { @MainActor in

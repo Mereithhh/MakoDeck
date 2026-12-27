@@ -2,16 +2,57 @@ import SwiftUI
 import MakoCore
 
 struct HuntsmanKeyboardView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
+    private enum SubTab: String, CaseIterable, Identifiable {
+        case keymap = "深度改键与滚轮"
+        case overview = "性能、配置档与灯效"
+        var id: String { rawValue }
+        var icon: String { self == .keymap ? "dial.high.fill" : "bolt.horizontal.fill" }
+    }
+
+    @State private var subTab: SubTab = .keymap
     private let kbEffects: [Razer25ChromaEffect] = [.off, .static, .breathing, .spectrum, .wave, .reactive, .starlight]
 
     var body: some View {
-        VStack(spacing: 16) {
-            // 1. Stylized TKL 8KHz Keyboard Visual Stage
-            keyboardStage
+        VStack(spacing: 14) {
+            // Compact Telemetry Header Bar (zero toy drawings)
+            let glow = vm.huntsman.chromaEffect == .off ? RazerTheme.acidGreen : vm.huntsman.primaryColor.swiftUIColor
+            RazerDeviceHeaderBar(
+                title: "Razer Huntsman V3 Pro TKL 8KHz",
+                subtitle: "第二代模拟光轴 · VID 1532:02D0 · 固件 \(vm.huntsman.firmwareVersion)",
+                icon: "keyboard.fill",
+                isConnected: vm.huntsman.isConnected,
+                accentColor: glow,
+                metrics: [
+                    RazerHeaderMetric(
+                        vm.huntsman.deviceMode.isOnboardHardware ? "ONBOARD HW" : "DRIVER MODE",
+                        icon: vm.huntsman.deviceMode.isOnboardHardware ? "cpu.fill" : "exclamationmark.triangle.fill",
+                        color: vm.huntsman.deviceMode.isOnboardHardware ? RazerTheme.acidGreen : RazerTheme.warningAmber
+                    ),
+                    RazerHeaderMetric("\(vm.huntsman.pollingRateHz)Hz", icon: "bolt.horizontal.fill", color: vm.huntsman.pollingRateHz == 8000 ? RazerTheme.acidGreen : RazerTheme.cyberCyan),
+                    RazerHeaderMetric(vm.huntsman.activeProfileSlot.displayName, color: .white.opacity(0.85))
+                ]
+            )
 
-            // 2. True 8000Hz HyperPolling & Game Mode
+            RazerSegmentedBar(
+                tabs: SubTab.allCases,
+                selection: $subTab,
+                label: { $0.rawValue },
+                icon: { $0.icon }
+            )
+
+            if subTab == .keymap {
+                HuntsmanKeymapView(vm: vm)
+            } else {
+                overviewSections
+            }
+        }
+    }
+
+    private var overviewSections: some View {
+        VStack(spacing: 14) {
+            // 1. True 8000Hz HyperPolling & Game Mode
             HStack(alignment: .top, spacing: 14) {
                 RazerCard(accentGlow: vm.huntsman.pollingRateHz >= 4000) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -69,12 +110,12 @@ struct HuntsmanKeyboardView: View {
                 }
             }
 
-            // 3. Onboard Analog Optical Switch Profile Slots
+            // 2. Onboard Analog Optical Switch Profile Slots
             RazerCard {
                 VStack(alignment: .leading, spacing: 12) {
                     RazerSectionHeader("第二代模拟光轴 · 板载配置档切换", subtitle: "一键切换 Rapid Trigger 快速触发与模拟摇杆预设 (0x05/0x04)", icon: "switch.2")
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                         ForEach(HuntsmanProfileSlot.allCases) { slot in
                             let active = vm.huntsman.activeProfileSlot == slot
                             Button {
@@ -95,11 +136,7 @@ struct HuntsmanKeyboardView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(active ? RazerTheme.acidGreen : RazerTheme.bgCardElevated)
-                                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(active ? RazerTheme.acidGreen : Color.white.opacity(0.08), lineWidth: 1))
-                                )
+                                .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: active, cornerRadius: 10)
                             }
                             .buttonStyle(.plain)
                         }
@@ -107,7 +144,7 @@ struct HuntsmanKeyboardView: View {
                 }
             }
 
-            // 4. Keyboard Chroma Backlight Controls
+            // 3. Keyboard Chroma Backlight Controls
             RazerCard {
                 VStack(alignment: .leading, spacing: 12) {
                     RazerSectionHeader("键盘全键 Chroma RGB 背光", subtitle: "独立调节背光亮度与内置灯效（支持波浪方向与按键响应）", icon: "sparkles")
@@ -161,72 +198,6 @@ struct HuntsmanKeyboardView: View {
                 }
             }
         }
-    }
-
-    private var keyboardStage: some View {
-        let glow = vm.huntsman.chromaEffect == .off ? Color.gray : vm.huntsman.primaryColor.swiftUIColor
-        let br = max(0.15, Double(vm.huntsman.brightness) / 255.0)
-
-        return ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.08, green: 0.10, blue: 0.13)], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(RazerTheme.acidGreen.opacity(vm.huntsman.isConnected ? 0.45 : 0.12), lineWidth: 1))
-
-            Capsule().fill(glow.opacity(br * 0.28)).frame(width: 280, height: 28).blur(radius: 24).offset(y: 22)
-
-            VStack(spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle().fill(vm.huntsman.isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed).frame(width: 7, height: 7)
-                        Text(vm.huntsman.isConnected ? "RAZER HUNTSMAN V3 PRO TKL 8KHZ // ONLINE" : "RAZER HUNTSMAN V3 PRO TKL 8KHZ // OFFLINE")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(vm.huntsman.isConnected ? RazerTheme.acidGreen : .secondary)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        badge("\(vm.huntsman.pollingRateHz)Hz", vm.huntsman.pollingRateHz == 8000 ? RazerTheme.acidGreen : RazerTheme.cyberCyan)
-                        badge(vm.huntsman.gameModeEnabled ? "GAME MODE" : "NORMAL", vm.huntsman.gameModeEnabled ? RazerTheme.acidGreen : .secondary)
-                        badge(vm.huntsman.activeProfileSlot.displayName, .white.opacity(0.85))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                // Stylized TKL RGB Key Matrix
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(white: 0.09))
-                    .frame(width: 310, height: 76)
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(glow.opacity(0.5), lineWidth: 1))
-                    .overlay(
-                        VStack(spacing: 4) {
-                            ForEach(0..<4, id: \.self) { row in
-                                HStack(spacing: 4) {
-                                    ForEach(0..<12, id: \.self) { col in
-                                        let c = vm.huntsman.chromaEffect == .spectrum || vm.huntsman.chromaEffect == .wave
-                                            ? vm.previewZones[col % 10].swiftUIColor
-                                            : glow
-                                        RoundedRectangle(cornerRadius: 2.5)
-                                            .fill(vm.huntsman.isConnected ? c.opacity(br * 0.85) : Color.white.opacity(0.08))
-                                            .frame(width: (row == 3 && col == 5) ? 44 : 18, height: 11)
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    .padding(.bottom, 12)
-            }
-        }
-        .frame(height: 152)
-    }
-
-    private func badge(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(color.opacity(0.12), in: Capsule())
-            .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.7))
     }
 
     private func infoChip(_ k: String, _ v: String) -> some View {

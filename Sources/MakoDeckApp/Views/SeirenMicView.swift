@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct SeirenMicView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     private let gainPresets: [(label: String, value: Double)] = [
         ("轻声会议 55%", 0.55),
@@ -12,9 +12,21 @@ struct SeirenMicView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 16) {
-            // 1. Live Seiren V3 Mini Condenser Stage with real-time glowing Tap-to-Mute LED ring
-            seirenVisualStage
+        VStack(spacing: 14) {
+            // 1. Compact Telemetry Header Bar
+            let ledColor = vm.seiren.isHardwareMuted ? RazerTheme.dangerRed : RazerTheme.acidGreen
+            RazerDeviceHeaderBar(
+                title: "Razer Seiren V3 Mini",
+                subtitle: "超心形电容麦克风 · VID 1532:056A · 固件 \(vm.seiren.firmwareVersion)",
+                icon: vm.seiren.isHardwareMuted ? "mic.slash.fill" : "mic.fill",
+                isConnected: vm.seiren.isConnected,
+                accentColor: ledColor,
+                metrics: [
+                    RazerHeaderMetric(vm.seiren.isHardwareMuted ? "硬件已静音" : "正常收音", icon: vm.seiren.isHardwareMuted ? "mic.slash.fill" : "mic.fill", color: ledColor),
+                    RazerHeaderMetric(vm.seiren.sampleRateHz == 96_000 ? "96kHz STUDIO" : "\(vm.seiren.sampleRateHz / 1000)kHz", icon: "waveform", color: RazerTheme.cyberCyan),
+                    RazerHeaderMetric("GAIN \(vm.seiren.gainPercent)%", color: RazerTheme.acidGreen)
+                ]
+            )
 
             // 2. Two-column core controls: Hardware Tap-to-Mute + Studio Sample Rate
             HStack(alignment: .top, spacing: 14) {
@@ -56,10 +68,10 @@ struct SeirenMicView: View {
                                     .background(vm.seiren.isHardwareMuted ? RazerTheme.acidGreen : RazerTheme.dangerRed, in: Capsule())
                             }
                             .padding(12)
-                            .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder((vm.seiren.isHardwareMuted ? RazerTheme.dangerRed : RazerTheme.acidGreen).opacity(0.45), lineWidth: 1)
+                            .razerInteractiveTile(
+                                accent: vm.seiren.isHardwareMuted ? RazerTheme.dangerRed : RazerTheme.acidGreen,
+                                isSelected: false,
+                                cornerRadius: 11
                             )
                         }
                         .buttonStyle(.plain)
@@ -170,7 +182,6 @@ struct SeirenMicView: View {
                                 RoundedRectangle(cornerRadius: 2.5)
                                     .fill(lit ? segColor : Color.white.opacity(0.08))
                                     .frame(height: 14)
-                                    .shadow(color: lit ? segColor.opacity(0.65) : .clear, radius: 4)
                             }
                         }
                     }
@@ -231,107 +242,6 @@ struct SeirenMicView: View {
                 }
             }
         }
-    }
-
-    private var seirenVisualStage: some View {
-        let ledColor = !vm.seiren.isConnected
-            ? Color.gray
-            : (vm.seiren.isHardwareMuted ? RazerTheme.dangerRed : RazerTheme.acidGreen)
-
-        return ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.08, green: 0.10, blue: 0.13)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(ledColor.opacity(0.45), lineWidth: 1)
-                )
-
-            // Ambient LED glow
-            Circle()
-                .fill(ledColor.opacity(0.22))
-                .frame(width: 140, height: 60)
-                .blur(radius: 26)
-                .offset(y: -12)
-
-            VStack(spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(ledColor)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: ledColor, radius: 5)
-                        Text(vm.seiren.isConnected
-                             ? (vm.seiren.isHardwareMuted ? "RAZER SEIREN V3 MINI // MUTED" : "RAZER SEIREN V3 MINI // LIVE")
-                             : "RAZER SEIREN V3 MINI // DISCONNECTED")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(ledColor)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        badge(vm.seiren.sampleRateHz == 96_000 ? "96kHz STUDIO" : "\(vm.seiren.sampleRateHz / 1000)kHz", color: RazerTheme.cyberCyan)
-                        badge("GAIN \(vm.seiren.gainPercent)%", color: RazerTheme.acidGreen)
-                        badge(vm.seiren.firmwareVersion, color: .white.opacity(0.8))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                // Stylized Seiren V3 Mini pill-shaped condenser mic silhouette
-                VStack(spacing: 4) {
-                    // Capacitive Tap-to-Mute top LED ring
-                    Capsule()
-                        .fill(ledColor)
-                        .frame(width: 40, height: 4)
-                        .shadow(color: ledColor, radius: 8)
-
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(white: 0.18), Color(white: 0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 56, height: 76)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                        )
-                        .overlay(
-                            VStack(spacing: 5) {
-                                ForEach(0..<4, id: \.self) { _ in
-                                    Capsule()
-                                        .fill(Color.white.opacity(0.14))
-                                        .frame(width: 30, height: 2)
-                                }
-                                Circle()
-                                    .fill(ledColor)
-                                    .frame(width: 5, height: 5)
-                                    .shadow(color: ledColor, radius: 4)
-                                    .padding(.top, 6)
-                            }
-                        )
-                }
-                .padding(.bottom, 12)
-            }
-        }
-        .frame(height: 152)
-    }
-
-    private func badge(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(color.opacity(0.12), in: Capsule())
-            .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.7))
     }
 
     private func infoTile(_ label: String, _ value: String, accent: Color) -> some View {

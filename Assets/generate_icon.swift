@@ -2,13 +2,17 @@
 import AppKit
 import Foundation
 
-func renderIcon(size: Int) -> NSImage {
-    let img = NSImage(size: NSSize(width: size, height: size))
-    img.lockFocus()
-    guard let ctx = NSGraphicsContext.current?.cgContext else {
-        img.unlockFocus()
-        return img
-    }
+func renderIconPNG(size: Int) -> Data? {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil,
+        width: size,
+        height: size,
+        bitsPerComponent: 8,
+        bytesPerRow: size * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return nil }
 
     let s = CGFloat(size)
     let rect = CGRect(x: 0, y: 0, width: s, height: s)
@@ -90,8 +94,9 @@ func renderIcon(size: Int) -> NSImage {
     ctx.setLineWidth(s * 0.014)
     ctx.strokePath()
 
-    img.unlockFocus()
-    return img
+    guard let cgImage = ctx.makeImage() else { return nil }
+    let rep = NSBitmapImageRep(cgImage: cgImage)
+    return rep.representation(using: .png, properties: [:])
 }
 
 let fm = FileManager.default
@@ -113,10 +118,7 @@ let specs: [(Int, String)] = [
 ]
 
 for (px, filename) in specs {
-    let image = renderIcon(size: px)
-    guard let tiff = image.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else { continue }
+    guard let png = renderIconPNG(size: px) else { continue }
     try png.write(to: URL(fileURLWithPath: "\(iconsetPath)/\(filename)"))
 }
 

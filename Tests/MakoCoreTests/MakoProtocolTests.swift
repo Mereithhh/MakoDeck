@@ -102,4 +102,57 @@ final class MakoProtocolTests: XCTestCase {
         XCTAssertEqual(set8K.commandID, 0x40)
         XCTAssertEqual(set8K.args, [0x01, 0x01])
     }
+
+    func testHuntsmanKeymapAndAnalogOpticalProtocol() {
+        // 1. DeviceMode Normal vs Driver
+        let normalCmd = HuntsmanV3ProDriver.setDeviceMode(.normal)
+        XCTAssertEqual(normalCmd.commandClass, 0x00)
+        XCTAssertEqual(normalCmd.commandID, 0x04)
+        XCTAssertEqual(normalCmd.args, [0x00, 0x00])
+
+        // 2. Parse live hardware 0x02/0x92 response for Dial Up (keyId 204 = VolumeUp 0x00E9)
+        let rawDialUp: [UInt8] = [0x02, 0xCC, 0x00, 0x7F, 0x79, 0x0A, 0x02, 0x00, 0xE9]
+        let parsedDial = HuntsmanV3ProDriver.parseSingleAnalogKeyAssignment(rawDialUp)
+        XCTAssertEqual(parsedDial?.profileId, 2)
+        XCTAssertEqual(parsedDial?.keyId, 204)
+        XCTAssertEqual(parsedDial?.layer, .normal)
+        XCTAssertEqual(parsedDial?.thresholdL, 0x7F)
+        XCTAssertEqual(parsedDial?.thresholdH, 0x79)
+        XCTAssertEqual(parsedDial?.action, .mediaKey(usage: HuntsmanMediaUsage.volumeUp.rawValue))
+
+        // 3. Encode 0x02/0x12 shortcut assignment (Cmd+Shift+4 screenshot on Top-Right Button 214)
+        let shortcutAction = HuntsmanKeyAction.keyCode(modifiers: [.leftGUI, .leftShift], hidKey: 0x21)
+        let assign = HuntsmanKeyAssignment(profileId: 1, keyId: 214, layer: .normal, thresholdL: 0x4C, thresholdH: 0x46, action: shortcutAction)
+        let setCmd = HuntsmanV3ProDriver.setSingleAnalogKeyAssignment(assign)
+        XCTAssertEqual(setCmd.commandClass, 0x02)
+        XCTAssertEqual(setCmd.commandID, 0x12)
+        XCTAssertEqual(setCmd.args, [1, 214, 0, 0x4C, 0x46, 0x02, 0x02, 0x0A, 0x21])
+        XCTAssertEqual(shortcutAction.displayName, "⇧⌘4")
+
+        // 4. Parse live 0x02/0x8F key assignment list chunk
+        let rawList: [UInt8] = [
+            0x02, 0x00,
+            0x01, 0x02, 0x02, 0x00, 0x35, 0x00, 0x00, 0x00,
+            0x02, 0x02, 0x02, 0x00, 0x1E, 0x00, 0x00, 0x00
+        ]
+        let listMap = HuntsmanV3ProDriver.parseKeyAssignmentList(rawList)
+        XCTAssertEqual(listMap[1], .keyCode(modifiers: [], hidKey: 0x35))
+        XCTAssertEqual(listMap[2], .keyCode(modifiers: [], hidKey: 0x1E))
+
+        // 5. Analog Optical Actuation Point & Rapid Trigger scaling (verified against 2.0mm=0x7FF8, 1.2mm=0x4CC8)
+        XCTAssertEqual(HuntsmanAnalogKeyTuning.mmToFirmware(2.0), 0x7FF8)
+        XCTAssertEqual(HuntsmanAnalogKeyTuning.mmToFirmware(1.2), 0x4CC8)
+        XCTAssertEqual(HuntsmanAnalogKeyTuning.firmwareToMm(0x7FF8), 2.0)
+        XCTAssertEqual(HuntsmanAnalogKeyTuning.firmwareToMm(0x4CC8), 1.2)
+
+        let actCmd = HuntsmanV3ProDriver.setAnalogActuationPoint(profileId: 2, keyId: 18, actuationMm: 1.2)
+        XCTAssertEqual(actCmd.commandClass, 0x02)
+        XCTAssertEqual(actCmd.commandID, 0x19)
+        XCTAssertEqual(actCmd.args, [0x00, 0x02, 18, 0x46, 0x62, 0x4C, 0xC8])
+
+        let rtCmd = HuntsmanV3ProDriver.setAnalogRapidTrigger(profileId: 2, keyId: 18, enabled: true, upMm: 0.3, downMm: 0.3)
+        XCTAssertEqual(rtCmd.commandClass, 0x02)
+        XCTAssertEqual(rtCmd.commandID, 0x1A)
+        XCTAssertEqual(rtCmd.args, [0x00, 0x02, 18, 1, 0x13, 0x32, 0x13, 0x32])
+    }
 }

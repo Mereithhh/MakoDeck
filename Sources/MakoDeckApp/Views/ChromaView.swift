@@ -23,7 +23,7 @@ private struct ZonePalette: Identifiable {
 }
 
 struct ChromaView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     private let palettes = ZonePalette.presets
 
@@ -193,11 +193,7 @@ struct ChromaView: View {
                                     }
                                 }
                                 .padding(10)
-                                .background(RazerTheme.bgCardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                                )
+                                .razerInteractiveTile(accent: RazerTheme.acidGreen, isSelected: false, cornerRadius: 10)
                             }
                             .buttonStyle(.plain)
                         }
@@ -232,6 +228,8 @@ struct ChromaView: View {
                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(selected ? RazerTheme.acidGreen : .secondary)
                         }
+                        .contentShape(Rectangle())
+                        .razerHoverCursor()
                     }
                     .buttonStyle(.plain)
                 }

@@ -2,7 +2,7 @@ import SwiftUI
 import MakoCore
 
 struct InspectorView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     @State private var hexClass = "07"
     @State private var hexCmd = "88"

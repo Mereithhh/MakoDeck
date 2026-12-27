@@ -2,15 +2,27 @@ import SwiftUI
 import MakoCore
 
 struct BasiliskMouseView: View {
-    @ObservedObject var vm: MakoViewModel
+    var vm: MakoViewModel
 
     private let quickDPIs = [400, 800, 1600, 3200, 6400]
     private let mouseEffects: [Razer25ChromaEffect] = [.off, .static, .breathing, .spectrum, .wave]
 
     var body: some View {
-        VStack(spacing: 16) {
-            // 1. Basilisk V3 Pro 35K Visual Stage
-            mouseStage
+        VStack(spacing: 14) {
+            // 1. Compact Telemetry Header Bar
+            RazerDeviceHeaderBar(
+                title: "Razer Basilisk V3 Pro 35K",
+                subtitle: String(format: "Focus Pro 35K · VID 1532:%04X · 固件 %@", vm.basilisk.activeProductID, vm.basilisk.firmwareVersion),
+                icon: "computermouse.fill",
+                isConnected: vm.basilisk.isConnected,
+                accentColor: vm.basilisk.chromaEffect == .off ? RazerTheme.acidGreen : vm.basilisk.primaryColor.swiftUIColor,
+                metrics: [
+                    RazerHeaderMetric("\(vm.basilisk.dpiX) DPI", icon: "scope", color: RazerTheme.acidGreen),
+                    RazerHeaderMetric("\(vm.basilisk.pollingRateHz)Hz", icon: "bolt.horizontal.fill", color: RazerTheme.cyberCyan),
+                    RazerHeaderMetric("\(vm.basilisk.batteryPercent)%", icon: vm.basilisk.isCharging ? "battery.100.bolt" : "battery.100", color: vm.basilisk.batteryPercent > 25 ? RazerTheme.acidGreen : RazerTheme.dangerRed),
+                    RazerHeaderMetric(vm.basilisk.scrollMode.shortName, color: .white.opacity(0.8))
+                ]
+            )
 
             // 2. DPI Control Studio & 5-Stage Onboard Matrix
             RazerCard(accentGlow: vm.basilisk.isConnected) {
@@ -223,61 +235,5 @@ struct BasiliskMouseView: View {
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .frame(width: 38, alignment: .trailing)
         }
-    }
-
-    private var mouseStage: some View {
-        let glow = vm.basilisk.chromaEffect == .off ? Color.gray : vm.basilisk.primaryColor.swiftUIColor
-        return ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.08, green: 0.10, blue: 0.13)], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(RazerTheme.acidGreen.opacity(vm.basilisk.isConnected ? 0.45 : 0.12), lineWidth: 1))
-
-            Capsule().fill(glow.opacity(0.28)).frame(width: 110, height: 34).blur(radius: 22).offset(y: 26)
-
-            VStack(spacing: 10) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle().fill(vm.basilisk.isConnected ? RazerTheme.acidGreen : RazerTheme.dangerRed).frame(width: 7, height: 7)
-                        Text(vm.basilisk.isConnected ? "RAZER BASILISK V3 PRO 35K // ONLINE" : "RAZER BASILISK V3 PRO 35K // OFFLINE")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(vm.basilisk.isConnected ? RazerTheme.acidGreen : .secondary)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        badge("\(vm.basilisk.dpiX) DPI", RazerTheme.acidGreen)
-                        badge("\(vm.basilisk.pollingRateHz)Hz", RazerTheme.cyberCyan)
-                        badge("\(vm.basilisk.batteryPercent)%", RazerTheme.acidGreen)
-                        badge(vm.basilisk.scrollMode.shortName, .white.opacity(0.8))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                // Mouse silhouette
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.07)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 58, height: 82)
-                    .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(glow.opacity(0.7), lineWidth: 1.5))
-                    .overlay(
-                        VStack(spacing: 16) {
-                            Capsule().fill(glow).frame(width: 7, height: 18).shadow(color: glow, radius: 5)
-                            Circle().fill(glow).frame(width: 11, height: 11).shadow(color: glow, radius: 6)
-                        }
-                    )
-                    .shadow(color: glow.opacity(0.45), radius: 14, y: 4)
-                    .padding(.bottom, 12)
-            }
-        }
-        .frame(height: 152)
-    }
-
-    private func badge(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(color.opacity(0.12), in: Capsule())
-            .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 0.7))
     }
 }
