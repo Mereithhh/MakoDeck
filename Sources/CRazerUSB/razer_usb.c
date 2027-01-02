@@ -1,6 +1,7 @@
 #include "razer_usb.h"
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include <pthread.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -13,10 +14,15 @@ typedef struct {
     uint16_t vid;
     uint16_t pid;
     IOUSBDeviceInterface **dev;
+    uint64_t last_no_resp_us;
 } cached_usb_device_t;
 
 static pthread_mutex_t g_usb_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static cached_usb_device_t g_usb_cache[MAX_CACHED_USB_DEVICES];
+
+static uint64_t monotonic_us(void) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000ULL;
+}
 
 static io_service_t find_usb_service(uint16_t vid, uint16_t pid) {
     CFMutableDictionaryRef dict = IOServiceMatching(kIOUSBDeviceClassName);
@@ -71,11 +77,11 @@ static IOUSBDeviceInterface **create_device_interface(uint16_t vid, uint16_t pid
     return dev;
 }
 
-static IOUSBDeviceInterface **get_cached_device_locked(uint16_t vid, uint16_t pid, int32_t *out_err) {
+static cached_usb_device_t *get_cached_entry_locked(uint16_t vid, uint16_t pid, int32_t *out_err) {
     for (int i = 0; i < MAX_CACHED_USB_DEVICES; i++) {
         if (g_usb_cache[i].dev && g_usb_cache[i].vid == vid && g_usb_cache[i].pid == pid) {
             if (out_err) *out_err = 0;
-            return g_usb_cache[i].dev;
+            return &g_usb_cache[i];
         }
     }
 
@@ -98,7 +104,8 @@ static IOUSBDeviceInterface **get_cached_device_locked(uint16_t vid, uint16_t pi
     g_usb_cache[slot].vid = vid;
     g_usb_cache[slot].pid = pid;
     g_usb_cache[slot].dev = dev;
-    return dev;
+    g_usb_cache[slot].last_no_resp_us = 0;
+    return &g_usb_cache[slot];
 }
 
 static void invalidate_cached_device_locked(uint16_t vid, uint16_t pid) {
@@ -108,6 +115,7 @@ static void invalidate_cached_device_locked(uint16_t vid, uint16_t pid) {
             g_usb_cache[i].dev = NULL;
             g_usb_cache[i].vid = 0;
             g_usb_cache[i].pid = 0;
+            g_usb_cache[i].last_no_resp_us = 0;
         }
     }
 }
@@ -125,13 +133,25 @@ bool razer_usb_device_present(uint16_t vid, uint16_t pid) {
 }
 
 static int32_t perform_transfer_once(
-    IOUSBDeviceInterface **dev,
+    cached_usb_device_t *entry,
     uint16_t interface_index,
     const uint8_t tx90[90],
     uint8_t rx90[90],
     uint32_t delay_usec,
     bool read_response
 ) {
+    IOUSBDeviceInterface **dev = entry->dev;
+
+    // Give MCU a brief settle window after fire-and-forget 0x0F/0x03 custom matrix frames
+    // so subsequent acknowledged control queries do not collide or read stale RGB payload bytes.
+    if (read_response && entry->last_no_resp_us > 0) {
+        uint64_t now = monotonic_us();
+        if (now > entry->last_no_resp_us && (now - entry->last_no_resp_us) < 22000ULL) {
+            usleep((useconds_t)(22000ULL - (now - entry->last_no_resp_us)));
+        }
+        entry->last_no_resp_us = 0;
+    }
+
     uint8_t out_buf[90];
     memcpy(out_buf, tx90, 90);
 
@@ -150,10 +170,15 @@ static int32_t perform_transfer_once(
     }
 
     if (!read_response) {
+        entry->last_no_resp_us = monotonic_us();
         return 0;
     }
 
-    for (int attempt = 0; attempt < 4; attempt++) {
+    uint8_t expected_cls = tx90[6];
+    uint8_t expected_cmd = tx90[7];
+    bool matched = false;
+
+    for (int attempt = 0; attempt < 6; attempt++) {
         usleep(attempt == 0 ? delay_usec : 25000);
         memset(rx90, 0, 90);
         memset(&req, 0, sizeof(req));
@@ -168,10 +193,20 @@ static int32_t perform_transfer_once(
         if (ret != kIOReturnSuccess) {
             return (int32_t)ret;
         }
-        // Status 0x01 == BUSY -> retry
-        if (rx90[0] != 0x01) {
-            break;
+        // Status 0x00 == NEW, 0x01 == BUSY -> wait for MCU completion
+        if (rx90[0] == 0x00 || rx90[0] == 0x01) {
+            continue;
         }
+        // Verify commandClass & commandID match our request (prevents stale 0x0F/0x03 frame pollution)
+        if (rx90[6] != expected_cls || rx90[7] != expected_cmd) {
+            continue;
+        }
+        matched = true;
+        break;
+    }
+
+    if (!matched) {
+        rx90[0] = 0x04; // Mark as timeout rather than returning mismatched payload bytes
     }
 
     return 0;
@@ -189,19 +224,19 @@ int32_t razer_usb_transfer90(
     pthread_mutex_lock(&g_usb_cache_lock);
 
     int32_t err = 0;
-    IOUSBDeviceInterface **dev = get_cached_device_locked(vid, pid, &err);
-    if (!dev) {
+    cached_usb_device_t *entry = get_cached_entry_locked(vid, pid, &err);
+    if (!entry) {
         pthread_mutex_unlock(&g_usb_cache_lock);
         return err;
     }
 
-    int32_t ret = perform_transfer_once(dev, interface_index, tx90, rx90, delay_usec, read_response);
+    int32_t ret = perform_transfer_once(entry, interface_index, tx90, rx90, delay_usec, read_response);
     if (ret != 0) {
         // Stale handle after replug/sleep: invalidate and retry once with a fresh handle.
         invalidate_cached_device_locked(vid, pid);
-        dev = get_cached_device_locked(vid, pid, &err);
-        if (dev) {
-            ret = perform_transfer_once(dev, interface_index, tx90, rx90, delay_usec, read_response);
+        entry = get_cached_entry_locked(vid, pid, &err);
+        if (entry) {
+            ret = perform_transfer_once(entry, interface_index, tx90, rx90, delay_usec, read_response);
             if (ret != 0) {
                 invalidate_cached_device_locked(vid, pid);
             }

@@ -253,19 +253,22 @@ public final class BasiliskV3ProDriver: RazerDeviceDriver, @unchecked Sendable {
         )
     }
 
-    public func readBatteryAndChargingOnly() async -> (percent: Int, isCharging: Bool)? {
-        guard activePID() != nil else { return nil }
+    public func readBatteryAndChargingOnly() async -> (percent: Int, isCharging: Bool, isWirelessAsleep: Bool)? {
+        guard let pid = activePID() else { return nil }
         guard let battResp = try? await send(Self.getBatteryLevel(), logPacket: false),
               battResp.isSuccess, battResp.data.count >= 2 else {
             return nil
         }
-        let pct = Int(round(Double(battResp.data[1]) / 255.0 * 100.0))
+        let rawLevel = battResp.data[1]
         var charging = false
         if let chgResp = try? await send(Self.getChargingStatus(), logPacket: false),
            chgResp.isSuccess, chgResp.data.count >= 2 {
             charging = chgResp.data[1] != 0
         }
-        return (pct, charging)
+        // Over 2.4GHz HyperSpeed dongle (0x00CD), a sleeping wireless mouse reports raw battery byte 0x00 & charging 0.
+        let asleep = (pid == Self.donglePID) && (rawLevel == 0) && !charging
+        let pct = Int(round(Double(rawLevel) / 255.0 * 100.0))
+        return (pct, charging, asleep)
     }
 
     public func readSnapshot() async -> BasiliskV3ProSnapshot {

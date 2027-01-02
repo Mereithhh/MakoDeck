@@ -352,4 +352,57 @@ final class MakoProtocolTests: XCTestCase {
         let slot3Bright = RazerProtocol25.setChromaBrightness(region: HuntsmanV3ProDriver.backlightRegion, brightness: 0xCC, storage: 0x03)
         XCTAssertEqual(slot3Bright.args, [0x03, 0x05, 0xCC])
     }
+
+    func testPersistedLightingStateRoundTripAndFrameDeduplication() {
+        var state = PersistedLightingState()
+        state.autoSyncOnLaunchAndWake = true
+        state.authority = .fullDeskTheme
+        state.activeThemeID = "cyberpunk"
+        state.syncIncludeMako = true
+        state.syncIncludeHuntsman = true
+        state.syncIncludeBasilisk = false
+        state.syncIncludeFirefly = true
+        state.syncMasterBrightness = 230
+        state.lastNonZeroMasterBrightness = 230
+        state.syncEffectRaw = "wave"
+        state.syncPrimaryColor = .magenta
+        state.syncSecondaryColor = .cyberCyan
+        state.makoChroma.mode = .customFrame
+        state.makoChroma.zones = (0..<10).map { MakoRGB(r: UInt8($0 * 20), g: 128, b: 255) }
+        state.makoSoftwareEffect = .neonWave
+        state.fireflyIsCustomFrameActive = true
+        state.fireflySoftwareEffect = .neonWave
+        state.fireflyLEDZones = [.magenta, .cyberCyan] // Should auto-normalize to 17 LEDs on decode
+
+        guard let json = state.encodeJSON(),
+              let restored = PersistedLightingState.decodeJSON(json) else {
+            XCTFail("PersistedLightingState failed JSON round-trip")
+            return
+        }
+
+        XCTAssertEqual(restored.authority, .fullDeskTheme)
+        XCTAssertEqual(restored.activeThemeID, "cyberpunk")
+        XCTAssertFalse(restored.syncIncludeBasilisk)
+        XCTAssertEqual(restored.syncMasterBrightness, 230)
+        XCTAssertEqual(restored.syncEffectRaw, "wave")
+        XCTAssertEqual(restored.syncPrimaryColor, .magenta)
+        XCTAssertEqual(restored.makoChroma.zones.count, 10)
+        XCTAssertEqual(restored.makoSoftwareEffect, .neonWave)
+        XCTAssertEqual(restored.fireflyLEDZones.count, FireflyV2ProDriver.ledCount)
+        XCTAssertEqual(restored.fireflyLEDZones.first, .magenta)
+        XCTAssertEqual(restored.fireflyLEDZones.last, .cyberCyan)
+
+        // Frame deduplication prevents flooding Full-Speed USB EP0 with visually identical frames
+        let f1 = Array(repeating: MakoRGB(r: 100, g: 150, b: 200), count: 10)
+        let f2 = Array(repeating: MakoRGB(r: 101, g: 149, b: 202), count: 10)
+        let f3 = Array(repeating: MakoRGB(r: 105, g: 150, b: 200), count: 10)
+        XCTAssertTrue(PersistedLightingState.framesVisuallyEqual(f1, f2, tolerance: 2))
+        XCTAssertFalse(PersistedLightingState.framesVisuallyEqual(f1, f3, tolerance: 2))
+
+        // Firefly live Custom Mode query targets volatile storage 0x00 on backlight region 0x05
+        let liveFx = FireflyV2ProDriver.getLiveEffectCommand()
+        XCTAssertEqual(liveFx.commandClass, 0x0F)
+        XCTAssertEqual(liveFx.commandID, 0x82)
+        XCTAssertEqual(liveFx.args, [0x00, 0x05])
+    }
 }

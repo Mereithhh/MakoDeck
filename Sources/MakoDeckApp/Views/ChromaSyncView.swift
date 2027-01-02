@@ -98,7 +98,7 @@ struct ChromaSyncView: View {
                             online: vm.snapshot.isConnected,
                             isOn: Binding(
                                 get: { vm.syncIncludeMako },
-                                set: { vm.syncIncludeMako = $0; if $0 { vm.syncAllNow() } }
+                                set: { vm.setSyncParticipation(mako: $0) }
                             )
                         )
                         deviceParticipationRow(
@@ -108,7 +108,7 @@ struct ChromaSyncView: View {
                             online: vm.huntsman.isConnected,
                             isOn: Binding(
                                 get: { vm.syncIncludeHuntsman },
-                                set: { vm.syncIncludeHuntsman = $0; if $0 { vm.syncAllNow() } }
+                                set: { vm.setSyncParticipation(huntsman: $0) }
                             )
                         )
                         deviceParticipationRow(
@@ -118,7 +118,7 @@ struct ChromaSyncView: View {
                             online: vm.basilisk.isConnected,
                             isOn: Binding(
                                 get: { vm.syncIncludeBasilisk },
-                                set: { vm.syncIncludeBasilisk = $0; if $0 { vm.syncAllNow() } }
+                                set: { vm.setSyncParticipation(basilisk: $0) }
                             )
                         )
                         deviceParticipationRow(
@@ -128,10 +128,16 @@ struct ChromaSyncView: View {
                             online: vm.firefly.isConnected,
                             isOn: Binding(
                                 get: { vm.syncIncludeFirefly },
-                                set: { vm.syncIncludeFirefly = $0; if $0 { vm.syncAllNow() } }
+                                set: { vm.setSyncParticipation(firefly: $0) }
                             )
                         )
                     }
+
+                    ShadcnToggleRow(
+                        title: "启动、唤醒与重连时自动恢复灯光",
+                        description: "保存当前主题、配色与亮度，开机登录、休眠唤醒及拔插 USB 时自动静默同步",
+                        isOn: $vm.autoSyncOnLaunchAndWake
+                    )
 
                     ShadcnSeparator()
 

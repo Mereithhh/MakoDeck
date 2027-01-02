@@ -31,6 +31,7 @@ public final class MakoHIDClient: @unchecked Sendable {
     private var device: IOHIDDevice?
     private var transactionCounter: UInt8 = 0
     private var lastNoResponseSendTime: CFAbsoluteTime = 0
+    private var frameBackoffUntil: CFAbsoluteTime = 0
 
     public var onConnectionChanged: (@Sendable (Bool) -> Void)?
     public var onPacketLogged: (@Sendable (MakoPacketLogEntry) -> Void)?
@@ -156,12 +157,27 @@ public final class MakoHIDClient: @unchecked Sendable {
             throw MakoHIDError.deviceNotConnected
         }
 
+        let now = CFAbsoluteTimeGetCurrent()
+        // Circuit breaker: drop non-essential animation frames while Mako X Full-Speed USB EP0 is recovering
+        // from a transient timeout/busy state so usbaudiod / coreaudiod control transfers are never starved.
+        if !command.expectResponse && now < frameBackoffUntil {
+            return MakoProtocol.Response(
+                status: MakoProtocol.Status.busy.rawValue,
+                transactionID: 0,
+                dataLength: 0,
+                commandClass: command.commandClass,
+                commandID: command.commandID,
+                data: [],
+                raw: []
+            )
+        }
+
         // Give the MCU a brief settle window when transitioning from fire-and-forget 0x0F/0x03 custom frames
         // to an acknowledged control command (0x0F/0x02 or 0x0F/0x04), preventing dropped packets.
         if command.expectResponse && lastNoResponseSendTime > 0 {
-            let elapsed = CFAbsoluteTimeGetCurrent() - lastNoResponseSendTime
-            if elapsed < 0.020 {
-                usleep(useconds_t((0.020 - elapsed) * 1_000_000))
+            let elapsed = now - lastNoResponseSendTime
+            if elapsed < 0.025 {
+                usleep(useconds_t((0.025 - elapsed) * 1_000_000))
             }
             lastNoResponseSendTime = 0
         }
@@ -185,6 +201,7 @@ public final class MakoHIDClient: @unchecked Sendable {
                 txReport.count
             )
             guard setResult == kIOReturnSuccess else {
+                frameBackoffUntil = CFAbsoluteTimeGetCurrent() + 1.5
                 throw MakoHIDError.setReportFailed(setResult)
             }
 
@@ -215,6 +232,7 @@ public final class MakoHIDClient: @unchecked Sendable {
                     &rxLen
                 )
                 guard getResult == kIOReturnSuccess else {
+                    frameBackoffUntil = CFAbsoluteTimeGetCurrent() + 1.5
                     throw MakoHIDError.getReportFailed(getResult)
                 }
                 let decoded = MakoProtocol.decodeReport(rxReport)
@@ -283,36 +301,47 @@ public final class MakoHIDClient: @unchecked Sendable {
             }
         }
 
+        let interQueryGapNs: UInt64 = 16_000_000 // Yield Full-Speed USB EP0 between control queries for usbaudiod
         if let fw = try? await send(MakoProtocol.getExtendedFirmwareVersion()), fw.isSuccess {
             snap.firmwareVersion = MakoProtocol.parseFirmwareVersion(fw.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let sn = try? await send(MakoProtocol.getSerialNumber()), sn.isSuccess {
             snap.serialNumber = MakoProtocol.parseSerialNumber(sn.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let autoSleep = try? await send(MakoProtocol.getAutoSleepMode()), autoSleep.isSuccess {
             snap.autoSleepEnabled = MakoProtocol.parseAutoSleep(autoSleep.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let tts = try? await send(MakoProtocol.getTimeToSleep()), tts.isSuccess {
             snap.sleepTimeoutSeconds = MakoProtocol.parseTimeToSleep(tts.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let pwr = try? await send(MakoProtocol.getPowerConnectionStatus()), pwr.isSuccess {
             snap.powerStatus = MakoProtocol.parsePowerStatus(pwr.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let src = try? await send(MakoProtocol.getAudioSource()), src.isSuccess {
             snap.audioSource = MakoProtocol.parseAudioSource(src.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let io = try? await send(MakoProtocol.getAudioIOStatus()), io.isSuccess {
             snap.audioIOStatus = MakoProtocol.parseAudioIOStatus(io.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let eqP = try? await send(MakoProtocol.getEQPreset()), eqP.isSuccess {
             snap.eqPreset = MakoProtocol.parseEQPreset(eqP.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let eqB = try? await send(MakoProtocol.getEQBands(preset: snap.eqPreset)), eqB.isSuccess {
             snap.eqBands = MakoProtocol.parseEQBands(eqB.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let br = try? await send(MakoProtocol.getChromaBrightness()), br.isSuccess {
             snap.chroma.brightness = MakoProtocol.parseChromaBrightness(br.data)
         }
+        try? await Task.sleep(nanoseconds: interQueryGapNs)
         if let fx = try? await send(MakoProtocol.getChromaEffect()), fx.isSuccess {
             snap.chroma = MakoProtocol.parseChromaEffect(fx.data, current: snap.chroma)
         }

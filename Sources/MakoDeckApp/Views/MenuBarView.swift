@@ -4,7 +4,6 @@ import MakoCore
 
 struct MenuBarView: View {
     var vm: MakoViewModel
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: UI.Space.md) {
@@ -167,8 +166,7 @@ struct MenuBarView: View {
             // Footer actions
             HStack {
                 Button {
-                    openWindow(id: "main")
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    MainWindowController.shared.show(vm: vm)
                 } label: {
                     Label("打开控制中心", systemImage: "macwindow")
                 }

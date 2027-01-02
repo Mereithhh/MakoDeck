@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import SwiftUI
 import Observation
 import ServiceManagement
@@ -177,8 +178,16 @@ final class MakoViewModel {
         didSet { updatePreviewTickerState() }
     }
     var makoSpeakerSubTab: MakoSpeakerSubTab = .overview
-    var isMainWindowVisible: Bool = true {
+    var isMainWindowVisible: Bool = false {
         didSet { updatePreviewTickerState() }
+    }
+    var isMenuBarPopoverOpen: Bool = false
+    var autoSyncOnLaunchAndWake: Bool = true {
+        didSet {
+            if !isRestoringPersistedState {
+                persistLightingState()
+            }
+        }
     }
     var isBusy: Bool = false
     var statusBanner: String?
@@ -200,6 +209,11 @@ final class MakoViewModel {
     var syncBreathingRandom: Bool = false
     var deskLayout: DeskSpatialLayout = DeskSpatialLayout()
     @ObservationIgnored private var activeSpatialThemeID: String?
+    @ObservationIgnored private var activeFullDeskThemeID: String?
+    @ObservationIgnored private var activeSmartSceneID: String?
+    @ObservationIgnored private var lightingAuthority: PersistedLightingAuthority = .unifiedEffect
+    @ObservationIgnored private var hasLoadedPersistedLighting: Bool = false
+    @ObservationIgnored private var isRestoringPersistedState: Bool = false
     @ObservationIgnored private var lastNonZeroMasterBrightness: UInt8 = 204
     @ObservationIgnored private static let deskLayoutStorageKey = "makodeck.deskSpatialLayout.v1"
 
@@ -284,7 +298,14 @@ final class MakoViewModel {
     @ObservationIgnored private var unifiedSyncTask: Task<Void, Never>?
     @ObservationIgnored private var seirenPollTask: Task<Void, Never>?
     @ObservationIgnored private var basiliskBatteryPollTask: Task<Void, Never>?
+    @ObservationIgnored private var makoAttachTask: Task<Void, Never>?
+    @ObservationIgnored private var autoResyncTask: Task<Void, Never>?
+    @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var previousConnectedPIDs: Set<Int> = []
     @ObservationIgnored private var hasCompletedInitialAttach: Bool = false
+    @ObservationIgnored private var hasCompletedInitialRefresh: Bool = false
+    @ObservationIgnored private var isSystemSleepingOrScreenOff: Bool = false
+    @ObservationIgnored private var wasBasiliskWirelessAsleep: Bool = false
     @ObservationIgnored private var throttledTasks: [String: Task<Void, Never>] = [:]
 
     static let smartScenes: [MakoSmartScene] = [
@@ -359,6 +380,7 @@ final class MakoViewModel {
            let decoded = try? JSONDecoder().decode(DeskSpatialLayout.self, from: saved) {
             deskLayout = decoded
         }
+        loadPersistedLightingState()
         if let rawTab = ProcessInfo.processInfo.environment["MAKODECK_TAB"] {
             switch rawTab {
             case "chromaSync": selectedTab = .chromaSync
@@ -382,13 +404,14 @@ final class MakoViewModel {
             }
         }
         setupCallbacks()
+        setupWorkspaceLifecycleObservers()
         client.startMonitoring()
         razerBus.startMonitoring()
         refreshMacAudio()
         updatePreviewTickerState()
         startSeirenHardwareSync()
         startBasiliskWirelessBatterySync()
-        Task { await refreshAll() }
+        Task { await bootRefreshAndAutoSync() }
     }
 
     deinit {
@@ -398,6 +421,11 @@ final class MakoViewModel {
         fireflyAnimationTask?.cancel()
         seirenPollTask?.cancel()
         basiliskBatteryPollTask?.cancel()
+        makoAttachTask?.cancel()
+        autoResyncTask?.cancel()
+        for obs in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
         keepAliveEngine.stop()
         micMonitor.stop()
         client.stopMonitoring()
@@ -412,14 +440,26 @@ final class MakoViewModel {
                 self.hasCompletedInitialAttach = true
                 self.snapshot.isConnected = connected
                 self.refreshMacAudio()
+
+                self.makoAttachTask?.cancel()
                 if connected {
-                    await self.refreshMako()
-                    if !wasInitial {
+                    // During initial app boot, bootRefreshAndAutoSync() performs one serialized read cleanly.
+                    guard !wasInitial else { return }
+                    self.makoAttachTask = Task { @MainActor [weak self] in
+                        // Yield Full-Speed USB EP0 for 1.2s on hot-plug so macOS coreaudiod/usbaudiod finishes UAC setup first.
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard !Task.isCancelled, let self, self.client.isConnected else { return }
+                        await self.refreshMako()
                         self.flashStatus("已连接 Razer Mako X")
+                        if self.autoSyncOnLaunchAndWake {
+                            self.scheduleAutoResync(reason: "Mako X 重连同步", delayMs: 250)
+                        }
                     }
                 } else {
-                    self.stopSoftwareAnimation()
-                    self.flashStatus("Razer Mako X USB 已断开")
+                    self.pauseActiveMakoStreamOnDisconnect()
+                    if !wasInitial {
+                        self.flashStatus("Razer Mako X USB 已断开")
+                    }
                 }
             }
         }
@@ -440,11 +480,38 @@ final class MakoViewModel {
         razerBus.onDevicesChanged = { [weak self] devices in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let currentPIDs = Set(devices.map(\.productID))
+                let newlyAdded = currentPIDs.subtracting(self.previousConnectedPIDs)
+                let removed = self.previousConnectedPIDs.subtracting(currentPIDs)
+                self.previousConnectedPIDs = currentPIDs
                 self.discoveredDevices = devices
-                await self.refreshSeiren()
-                await self.refreshBasilisk()
-                await self.refreshHuntsman()
-                await self.refreshFirefly()
+
+                // Initial discovery is hydrated once by bootRefreshAndAutoSync().
+                guard self.hasCompletedInitialRefresh else { return }
+
+                if newlyAdded.contains(SeirenV3MiniDriver.productID) || removed.contains(SeirenV3MiniDriver.productID) {
+                    await self.refreshSeiren()
+                }
+                if !newlyAdded.isDisjoint(with: [BasiliskV3ProDriver.wiredPID, BasiliskV3ProDriver.donglePID])
+                    || !removed.isDisjoint(with: [BasiliskV3ProDriver.wiredPID, BasiliskV3ProDriver.donglePID]) {
+                    await self.refreshBasilisk()
+                }
+                if newlyAdded.contains(HuntsmanV3ProDriver.productID) || removed.contains(HuntsmanV3ProDriver.productID) {
+                    await self.refreshHuntsman()
+                }
+                if newlyAdded.contains(FireflyV2ProDriver.productID) || removed.contains(FireflyV2ProDriver.productID) {
+                    await self.refreshFirefly()
+                }
+
+                let rgbPIDs: Set<Int> = [
+                    HuntsmanV3ProDriver.productID,
+                    BasiliskV3ProDriver.wiredPID,
+                    BasiliskV3ProDriver.donglePID,
+                    FireflyV2ProDriver.productID
+                ]
+                if self.autoSyncOnLaunchAndWake && !newlyAdded.isDisjoint(with: rgbPIDs) {
+                    self.scheduleAutoResync(reason: "外设重连自动同步", delayMs: 650)
+                }
             }
         }
 
@@ -453,6 +520,339 @@ final class MakoViewModel {
                 guard let self else { return }
                 self.micLevelNormalized = Double(rms)
                 self.micPeakDB = Double(peakDB)
+            }
+        }
+    }
+
+    // MARK: - Persistence, System Sleep/Wake & Auto-Sync Lifecycle
+
+    private func setupWorkspaceLifecycleObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let sleepNames: [Notification.Name] = [
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification
+        ]
+        let wakeNames: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+
+        for name in sleepNames {
+            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSystemSleepOrScreenOff()
+                }
+            }
+            workspaceObservers.append(token)
+        }
+        for name in wakeNames {
+            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSystemWakeOrScreenOn()
+                }
+            }
+            workspaceObservers.append(token)
+        }
+    }
+
+    private func handleSystemSleepOrScreenOff() {
+        guard !isSystemSleepingOrScreenOff else { return }
+        isSystemSleepingOrScreenOff = true
+        autoResyncTask?.cancel()
+        autoResyncTask = nil
+        pauseActiveSoftwareStreamsForSleep()
+    }
+
+    private func handleSystemWakeOrScreenOn() {
+        let wasAsleep = isSystemSleepingOrScreenOff
+        isSystemSleepingOrScreenOff = false
+        guard wasAsleep, hasCompletedInitialRefresh else { return }
+        scheduleAutoResync(reason: "唤醒自动同步", delayMs: 1600, refreshHardwareFirst: true)
+    }
+
+    private func pauseActiveSoftwareStreamsForSleep() {
+        spatialFlowTask?.cancel()
+        spatialFlowTask = nil
+        animationTask?.cancel()
+        animationTask = nil
+        fireflyAnimationTask?.cancel()
+        fireflyAnimationTask = nil
+    }
+
+    private func pauseActiveMakoStreamOnDisconnect() {
+        animationTask?.cancel()
+        animationTask = nil
+        if spatialFlowTask != nil {
+            spatialFlowTask?.cancel()
+            spatialFlowTask = nil
+            if syncIncludeFirefly && fireflyOnlineForSync() && (syncEffect == .wave || syncEffect == .razerPulse) {
+                startSpatialFlow(
+                    isPulse: syncEffect == .razerPulse,
+                    primary: syncEffect == .razerPulse ? .razerGreen : syncPrimaryColor,
+                    driveMako: false,
+                    driveFirefly: true
+                )
+            }
+        }
+    }
+
+    private func bootRefreshAndAutoSync() async {
+        // Yield briefly on cold launch so macOS LoginItem / USB Audio initialization settles first.
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        await refreshAll()
+        previousConnectedPIDs = Set(discoveredDevices.map(\.productID))
+        hasCompletedInitialRefresh = true
+
+        if !hasLoadedPersistedLighting {
+            seedPersistedStateFromHardware()
+        }
+
+        if autoSyncOnLaunchAndWake && !isSystemSleepingOrScreenOff {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !isSystemSleepingOrScreenOff else { return }
+            reapplyPersistedLighting(silent: true, reason: "启动自动同步")
+        }
+    }
+
+    private func loadPersistedLightingState() {
+        guard let data = UserDefaults.standard.data(forKey: PersistedLightingState.storageKey),
+              let state = PersistedLightingState.decodeJSON(data) else {
+            hasLoadedPersistedLighting = false
+            return
+        }
+        isRestoringPersistedState = true
+        defer { isRestoringPersistedState = false }
+
+        hasLoadedPersistedLighting = true
+        autoSyncOnLaunchAndWake = state.autoSyncOnLaunchAndWake
+        lightingAuthority = state.authority
+        activeFullDeskThemeID = state.activeThemeID
+        activeSmartSceneID = state.activeSceneID
+
+        if state.authority == .fullDeskTheme,
+           let tid = state.activeThemeID,
+           (tid == "arctic_ice" || tid == "solar_flare") {
+            activeSpatialThemeID = tid
+        } else {
+            activeSpatialThemeID = nil
+        }
+
+        syncIncludeMako = state.syncIncludeMako
+        syncIncludeHuntsman = state.syncIncludeHuntsman
+        syncIncludeBasilisk = state.syncIncludeBasilisk
+        syncIncludeFirefly = state.syncIncludeFirefly
+        syncMasterBrightness = state.syncMasterBrightness
+        lastNonZeroMasterBrightness = state.lastNonZeroMasterBrightness > 0 ? state.lastNonZeroMasterBrightness : 204
+        syncEffect = UnifiedChromaEffect(rawValue: state.syncEffectRaw) ?? .spectrum
+        syncPrimaryColor = state.syncPrimaryColor
+        syncSecondaryColor = state.syncSecondaryColor
+        syncBreathingRandom = state.syncBreathingRandom
+
+        snapshot.chroma = state.makoChroma
+        softwareEffect = state.makoSoftwareEffect
+        lastNonZeroBrightness = state.makoLastNonZeroBrightness > 0 ? state.makoLastNonZeroBrightness : 178
+        previewZones = state.makoChroma.zones
+
+        firefly.brightness = state.fireflyBrightness
+        fireflyLastNonZeroBrightness = state.fireflyLastNonZeroBrightness > 0 ? state.fireflyLastNonZeroBrightness : 204
+        firefly.chromaEffect = state.fireflyChromaEffect
+        firefly.isCustomFrameActive = state.fireflyIsCustomFrameActive
+        fireflySoftwareEffect = state.fireflySoftwareEffect
+        firefly.waveDirection = state.fireflyWaveDirection
+        firefly.primaryColor = state.fireflyPrimaryColor
+        firefly.secondaryColor = state.fireflySecondaryColor
+        firefly.breathingRandom = state.fireflyBreathingRandom
+        firefly.ledZones = state.fireflyLEDZones
+        syncFireflyPreviewFromHardware()
+    }
+
+    func persistLightingState() {
+        guard !isRestoringPersistedState else { return }
+        var state = PersistedLightingState()
+        state.autoSyncOnLaunchAndWake = autoSyncOnLaunchAndWake
+        state.authority = lightingAuthority
+        state.activeThemeID = activeFullDeskThemeID
+        state.activeSceneID = activeSmartSceneID
+
+        state.syncIncludeMako = syncIncludeMako
+        state.syncIncludeHuntsman = syncIncludeHuntsman
+        state.syncIncludeBasilisk = syncIncludeBasilisk
+        state.syncIncludeFirefly = syncIncludeFirefly
+        state.syncMasterBrightness = syncMasterBrightness
+        state.lastNonZeroMasterBrightness = lastNonZeroMasterBrightness
+        state.syncEffectRaw = syncEffect.rawValue
+        state.syncPrimaryColor = syncPrimaryColor
+        state.syncSecondaryColor = syncSecondaryColor
+        state.syncBreathingRandom = syncBreathingRandom
+
+        state.makoChroma = snapshot.chroma
+        state.makoSoftwareEffect = softwareEffect
+        state.makoLastNonZeroBrightness = lastNonZeroBrightness
+
+        state.fireflyBrightness = firefly.brightness
+        state.fireflyLastNonZeroBrightness = fireflyLastNonZeroBrightness
+        state.fireflyChromaEffect = firefly.chromaEffect
+        state.fireflyIsCustomFrameActive = firefly.isCustomFrameActive
+        state.fireflySoftwareEffect = fireflySoftwareEffect
+        state.fireflyWaveDirection = firefly.waveDirection
+        state.fireflyPrimaryColor = firefly.primaryColor
+        state.fireflySecondaryColor = firefly.secondaryColor
+        state.fireflyBreathingRandom = firefly.breathingRandom
+        state.fireflyLEDZones = FireflyV2ProDriver.normalizeLEDs(firefly.ledZones)
+
+        if let data = state.encodeJSON() {
+            UserDefaults.standard.set(data, forKey: PersistedLightingState.storageKey)
+            hasLoadedPersistedLighting = true
+        }
+    }
+
+    /// First-run migration seed: when upgrading from an older version without a saved lighting profile,
+    /// adopt the currently active onboard keyboard/mouse Chroma mode & brightness so all 4 devices align immediately.
+    private func seedPersistedStateFromHardware() {
+        if huntsman.isConnected {
+            syncMasterBrightness = huntsman.brightness
+            if huntsman.brightness > 0 { lastNonZeroMasterBrightness = huntsman.brightness }
+            syncPrimaryColor = huntsman.primaryColor
+            switch huntsman.chromaEffect {
+            case .off: syncEffect = .off
+            case .static, .reactive: syncEffect = .static
+            case .breathing, .starlight: syncEffect = .breathing
+            case .spectrum: syncEffect = .spectrum
+            case .wave: syncEffect = .wave
+            }
+            if let dir = DeskWaveDirection(rawValue: huntsman.waveDirection), deskLayout.waveDirection != dir {
+                deskLayout.waveDirection = dir
+                persistDeskLayout()
+            }
+        } else if basilisk.isConnected {
+            syncMasterBrightness = basilisk.brightnessUnderglow
+            if basilisk.brightnessUnderglow > 0 { lastNonZeroMasterBrightness = basilisk.brightnessUnderglow }
+            syncPrimaryColor = basilisk.primaryColor
+            switch basilisk.chromaEffect {
+            case .off: syncEffect = .off
+            case .static, .reactive: syncEffect = .static
+            case .breathing, .starlight: syncEffect = .breathing
+            case .spectrum: syncEffect = .spectrum
+            case .wave: syncEffect = .wave
+            }
+        }
+        lightingAuthority = .unifiedEffect
+        persistLightingState()
+    }
+
+    func scheduleAutoResync(reason: String, delayMs: UInt64 = 1000, refreshHardwareFirst: Bool = false) {
+        guard autoSyncOnLaunchAndWake, !isSystemSleepingOrScreenOff else { return }
+        autoResyncTask?.cancel()
+        autoResyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            guard !Task.isCancelled, let self, self.autoSyncOnLaunchAndWake, !self.isSystemSleepingOrScreenOff else { return }
+            if refreshHardwareFirst {
+                self.refreshMacAudio()
+                self.discoveredDevices = self.razerBus.currentDevices()
+                self.previousConnectedPIDs = Set(self.discoveredDevices.map(\.productID))
+                if self.client.isConnected { await self.refreshMako() }
+                if self.fireflyDriver.isConnected { await self.refreshFirefly() }
+                if self.basiliskDriver.activePID() != nil { await self.refreshBasilisk() }
+                if self.huntsmanDriver.isConnected {
+                    self.huntsman = await self.huntsmanDriver.readSnapshot()
+                }
+                guard !Task.isCancelled, !self.isSystemSleepingOrScreenOff else { return }
+            }
+            self.reapplyPersistedLighting(silent: true, reason: reason)
+        }
+    }
+
+    func reapplyPersistedLighting(silent: Bool, reason: String) {
+        guard !isSystemSleepingOrScreenOff else { return }
+
+        switch lightingAuthority {
+        case .fullDeskTheme:
+            if let tid = activeFullDeskThemeID,
+               let theme = FullDeskTheme.presets.first(where: { $0.id == tid }) {
+                let isMultiZoneGradient = (theme.id == "arctic_ice" || theme.id == "solar_flare")
+                activeSpatialThemeID = isMultiZoneGradient ? theme.id : nil
+                let reversed = (deskLayout.waveDirection == .rightToLeft)
+                let makoZones: [MakoRGB]? = isMultiZoneGradient
+                    ? deskLayout.makoZoneCoordinates().map { DeskSpatialLayout.sampleGradient(theme.makoZones, at: $0, reversed: reversed) }
+                    : nil
+                let fireflyZones: [MakoRGB]? = isMultiZoneGradient
+                    ? deskLayout.fireflyLEDCoordinates().map { DeskSpatialLayout.sampleGradient(theme.makoZones, at: $0, reversed: reversed) }
+                    : nil
+                let kbColor: MakoRGB? = isMultiZoneGradient
+                    ? DeskSpatialLayout.sampleGradient(theme.makoZones, at: deskLayout.xCenter(for: .huntsman), reversed: reversed)
+                    : nil
+                let mouseColor: MakoRGB? = isMultiZoneGradient
+                    ? DeskSpatialLayout.sampleGradient(theme.makoZones, at: deskLayout.xCenter(for: .fireflyAndMouse), reversed: reversed)
+                    : nil
+                executeUnifiedSync(
+                    effect: theme.hardwareEffect,
+                    targetBrightness: syncMasterBrightness,
+                    makoCustomZones: makoZones,
+                    fireflyCustomZones: fireflyZones,
+                    huntsmanColorOverride: kbColor,
+                    basiliskColorOverride: mouseColor,
+                    statusLabel: silent ? nil : "主题 \(theme.name)"
+                )
+            } else {
+                executeUnifiedSync(
+                    effect: syncEffect,
+                    targetBrightness: syncEffect == .off ? 0 : syncMasterBrightness,
+                    makoCustomZones: nil,
+                    fireflyCustomZones: nil,
+                    statusLabel: silent ? nil : reason
+                )
+            }
+
+        case .smartScene:
+            executeUnifiedSync(
+                effect: syncEffect,
+                targetBrightness: syncEffect == .off ? 0 : syncMasterBrightness,
+                makoCustomZones: nil,
+                fireflyCustomZones: nil,
+                statusLabel: silent ? nil : reason
+            )
+
+        case .unifiedEffect:
+            executeUnifiedSync(
+                effect: syncEffect,
+                targetBrightness: syncEffect == .off ? 0 : syncMasterBrightness,
+                makoCustomZones: nil,
+                fireflyCustomZones: nil,
+                statusLabel: silent ? nil : reason
+            )
+        }
+
+        // Also restore standalone per-device custom frames / software effects for devices excluded from unified sync.
+        if !syncIncludeMako && makoOnlineForSync() {
+            let savedChroma = snapshot.chroma
+            let savedSW = softwareEffect
+            if savedSW != .none {
+                startSoftwareAnimation(savedSW)
+            } else if savedChroma.mode == .customFrame {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    _ = try? await self.client.send(MakoProtocol.setChromaBrightness(savedChroma.brightness))
+                    _ = try? await self.client.send(MakoProtocol.setChromaCustomMode())
+                    _ = try? await self.client.send(MakoProtocol.setChromaCustomFrame(zones: savedChroma.zones, expectResponse: false), logPacket: false)
+                }
+            }
+        }
+
+        if !syncIncludeFirefly && fireflyOnlineForSync() {
+            let savedSW = fireflySoftwareEffect
+            let savedZones = firefly.ledZones
+            let savedBr = firefly.brightness
+            let isCustom = firefly.isCustomFrameActive
+            if savedSW != .none {
+                startFireflySoftwareAnimation(savedSW)
+            } else if isCustom {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    try? await self.fireflyDriver.setBrightness(savedBr)
+                    try? await self.fireflyDriver.applyCustomFrame(savedZones, enterCustomMode: true, expectResponse: false, logPacket: false)
+                }
             }
         }
     }
@@ -580,13 +980,17 @@ final class MakoViewModel {
 
     func refreshMako() async {
         do {
-            let existingZones = snapshot.chroma.zones
+            let preserveSavedCustom = hasLoadedPersistedLighting && (snapshot.chroma.mode == .customFrame || softwareEffect != .none)
+            let savedChroma = snapshot.chroma
             var snap = try await client.readFullSnapshot()
             if !snap.isConnected && client.isConnected {
                 snap.isConnected = true
             }
             if snap.isConnected {
-                snap.chroma.zones = existingZones
+                snap.chroma.zones = savedChroma.zones
+                if preserveSavedCustom {
+                    snap.chroma.mode = .customFrame
+                }
                 snapshot = snap
                 if snap.chroma.brightness > 0 { lastNonZeroBrightness = snap.chroma.brightness }
                 updatePreviewTickerState()
@@ -618,12 +1022,17 @@ final class MakoViewModel {
 
     func refreshFirefly() async {
         let existingZones = firefly.ledZones
+        let preserveCustom = hasLoadedPersistedLighting && (firefly.isCustomFrameActive || fireflySoftwareEffect != .none)
         var snap = await fireflyDriver.readSnapshot()
         snap.ledZones = existingZones
+        if preserveCustom && snap.isConnected {
+            snap.isCustomFrameActive = true
+        }
         firefly = snap
         if snap.brightness > 0 { fireflyLastNonZeroBrightness = snap.brightness }
         if !snap.isConnected {
-            stopFireflySoftwareAnimation()
+            fireflyAnimationTask?.cancel()
+            fireflyAnimationTask = nil
         }
         syncFireflyPreviewFromHardware()
     }
@@ -667,13 +1076,23 @@ final class MakoViewModel {
     }
 
     private func resyncAfterLayoutChange(reason: String) {
-        if let themeID = activeSpatialThemeID,
-           let theme = FullDeskTheme.presets.first(where: { $0.id == themeID }) {
-            applyFullDeskTheme(theme)
-        } else {
-            applyUnifiedEffect(syncEffect)
-            flashStatus(reason)
-        }
+        persistLightingState()
+        reapplyPersistedLighting(silent: false, reason: reason)
+        flashStatus(reason)
+    }
+
+    func setSyncParticipation(
+        mako: Bool? = nil,
+        huntsman: Bool? = nil,
+        basilisk: Bool? = nil,
+        firefly: Bool? = nil
+    ) {
+        if let mako { syncIncludeMako = mako }
+        if let huntsman { syncIncludeHuntsman = huntsman }
+        if let basilisk { syncIncludeBasilisk = basilisk }
+        if let firefly { syncIncludeFirefly = firefly }
+        persistLightingState()
+        reapplyPersistedLighting(silent: false, reason: "已更新联动设备")
     }
 
     func previewColor(for slot: DeskSpatialSlot) -> Color {
@@ -771,6 +1190,7 @@ final class MakoViewModel {
             syncFireflyPreviewFromHardware()
         }
         updatePreviewTickerState()
+        persistLightingState()
 
         scheduleThrottled(key: "syncBrightness", delayMs: 55) {
             if self.syncIncludeMako && self.makoOnlineForSync() {
@@ -792,6 +1212,7 @@ final class MakoViewModel {
         if syncMasterBrightness > 0 && syncEffect != .off {
             lastNonZeroMasterBrightness = syncMasterBrightness
             syncMasterBrightness = 0
+            persistLightingState()
             executeUnifiedSync(
                 effect: .off,
                 targetBrightness: 0,
@@ -802,22 +1223,26 @@ final class MakoViewModel {
         } else {
             let target = lastNonZeroMasterBrightness > 15 ? lastNonZeroMasterBrightness : 204
             syncMasterBrightness = target
-            let nextEffect: UnifiedChromaEffect = (syncEffect == .off) ? .spectrum : syncEffect
-            executeUnifiedSync(
-                effect: nextEffect,
-                targetBrightness: target,
-                makoCustomZones: nil,
-                fireflyCustomZones: nil,
-                statusLabel: "全桌面灯光已点亮 (\(Int(round(Double(target) / 255.0 * 100)))%)"
+            if syncEffect == .off {
+                syncEffect = .spectrum
+                lightingAuthority = .unifiedEffect
+                activeFullDeskThemeID = nil
+                activeSpatialThemeID = nil
+            }
+            persistLightingState()
+            reapplyPersistedLighting(
+                silent: false,
+                reason: "全桌面灯光已点亮 (\(Int(round(Double(target) / 255.0 * 100)))%)"
             )
         }
     }
 
     func syncAllNow() {
-        applyUnifiedEffect(syncEffect)
+        reapplyPersistedLighting(silent: false, reason: "全桌面灯光已重新同步")
     }
 
     func applyUnifiedColorUpdateThrottled() {
+        persistLightingState()
         throttledTasks["syncColor"]?.cancel()
         throttledTasks["syncColor"] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 55_000_000)
@@ -827,6 +1252,9 @@ final class MakoViewModel {
     }
 
     func applyUnifiedEffect(_ effect: UnifiedChromaEffect) {
+        lightingAuthority = .unifiedEffect
+        activeFullDeskThemeID = nil
+        activeSmartSceneID = nil
         activeSpatialThemeID = nil
         syncEffect = effect
         let effectiveBrightness: UInt8
@@ -839,6 +1267,7 @@ final class MakoViewModel {
         } else {
             effectiveBrightness = syncMasterBrightness
         }
+        persistLightingState()
 
         executeUnifiedSync(
             effect: effect,
@@ -852,6 +1281,9 @@ final class MakoViewModel {
     }
 
     func applyFullDeskTheme(_ theme: FullDeskTheme) {
+        lightingAuthority = .fullDeskTheme
+        activeFullDeskThemeID = theme.id
+        activeSmartSceneID = nil
         syncPrimaryColor = theme.primary
         syncSecondaryColor = theme.secondary
         syncBreathingRandom = false
@@ -861,6 +1293,7 @@ final class MakoViewModel {
 
         let isMultiZoneGradient = (theme.id == "arctic_ice" || theme.id == "solar_flare")
         activeSpatialThemeID = isMultiZoneGradient ? theme.id : nil
+        persistLightingState()
 
         let reversed = (deskLayout.waveDirection == .rightToLeft)
         let makoZones: [MakoRGB]? = isMultiZoneGradient
@@ -894,7 +1327,7 @@ final class MakoViewModel {
         fireflyCustomZones: [MakoRGB]?,
         huntsmanColorOverride: MakoRGB? = nil,
         basiliskColorOverride: MakoRGB? = nil,
-        statusLabel: String
+        statusLabel: String?
     ) {
         unifiedSyncTask?.cancel()
         throttledTasks["syncBrightness"]?.cancel()
@@ -1140,10 +1573,14 @@ final class MakoViewModel {
             failedNames.append(contentsOf: p25Outcome.failed)
 
             if !failedNames.isEmpty {
-                self.lastError = "部分设备同步失败：\(failedNames.joined(separator: "、"))"
+                if statusLabel != nil {
+                    self.lastError = "部分设备同步失败：\(failedNames.joined(separator: "、"))"
+                }
             } else if syncedNames.isEmpty {
-                self.flashStatus("未勾选在线 RGB 设备")
-            } else {
+                if statusLabel != nil {
+                    self.flashStatus("未勾选在线 RGB 设备")
+                }
+            } else if let statusLabel {
                 self.flashStatus("已同步 \(syncedNames.count) 台设备（\(syncedNames.joined(separator: "/"))）：\(statusLabel)")
             }
         }
@@ -1155,7 +1592,16 @@ final class MakoViewModel {
         spatialFlowTask = Task { [weak self] in
             guard let self else { return }
             var t: Double = 0
+            var lastMakoSendAt: CFAbsoluteTime = 0
+            var lastSentMakoFrame: [MakoRGB] = []
+            var lastSentFireflyFrame: [MakoRGB] = []
+
             while !Task.isCancelled {
+                if self.isSystemSleepingOrScreenOff {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+
                 let layout = self.deskLayout
                 let makoCoords = layout.makoZoneCoordinates()
                 let fireflyCoords = layout.fireflyLEDCoordinates()
@@ -1175,22 +1621,41 @@ final class MakoViewModel {
                     }
                 }
 
+                let now = CFAbsoluteTimeGetCurrent()
+                // Throttle Mako X Full-Speed (12 Mbps) USB EP0 updates to <= ~5.5 FPS & skip identical frames
+                // so macOS coreaudiod / usbaudiod UAC control transfers never experience EP0 contention.
+                let shouldSendMako = driveMako
+                    && self.client.isConnected
+                    && (now - lastMakoSendAt >= 0.180)
+                    && !PersistedLightingState.framesVisuallyEqual(makoFrame, lastSentMakoFrame, tolerance: 2)
+                let shouldSendFirefly = driveFirefly
+                    && self.fireflyDriver.isConnected
+                    && !PersistedLightingState.framesVisuallyEqual(fireflyFrame, lastSentFireflyFrame, tolerance: 1)
+
+                if shouldSendMako {
+                    lastMakoSendAt = now
+                    lastSentMakoFrame = makoFrame
+                }
+                if shouldSendFirefly {
+                    lastSentFireflyFrame = fireflyFrame
+                }
+
                 let mClient = self.client
                 let fDriver = self.fireflyDriver
                 async let sendMako: Void = {
-                    if driveMako {
+                    if shouldSendMako {
                         _ = try? await mClient.send(MakoProtocol.setChromaCustomFrame(zones: makoFrame, expectResponse: false), logPacket: false)
                     }
                 }()
                 async let sendFirefly: Void = {
-                    if driveFirefly {
+                    if shouldSendFirefly {
                         try? await fDriver.applyCustomFrame(fireflyFrame, enterCustomMode: false, expectResponse: false, logPacket: false)
                     }
                 }()
                 _ = await (sendMako, sendFirefly)
 
-                t += 0.08
-                try? await Task.sleep(nanoseconds: 68_000_000)
+                t += 0.095
+                try? await Task.sleep(nanoseconds: 80_000_000)
             }
         }
     }
@@ -1302,17 +1767,57 @@ final class MakoViewModel {
         basiliskBatteryPollTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 90_000_000_000)
-                guard let self, self.basilisk.isConnected, self.basilisk.isWirelessDongle else { continue }
+                guard let self, !self.isSystemSleepingOrScreenOff, self.basilisk.isConnected, self.basilisk.isWirelessDongle else { continue }
                 if let state = await self.basiliskDriver.readBatteryAndChargingOnly() {
-                    if state.percent != self.basilisk.batteryPercent {
+                    if state.isWirelessAsleep {
+                        self.wasBasiliskWirelessAsleep = true
+                        continue
+                    }
+                    if state.percent > 0 && state.percent != self.basilisk.batteryPercent {
                         self.basilisk.batteryPercent = state.percent
                     }
                     if state.isCharging != self.basilisk.isCharging {
                         self.basilisk.isCharging = state.isCharging
                     }
+                    if self.wasBasiliskWirelessAsleep {
+                        self.wasBasiliskWirelessAsleep = false
+                        if self.autoSyncOnLaunchAndWake && self.syncIncludeBasilisk {
+                            await self.resyncBasiliskAfterWirelessWake()
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private func resyncBasiliskAfterWirelessWake() async {
+        guard basiliskOnlineForSync() else { return }
+        let fx: Razer25ChromaEffect = {
+            switch syncEffect {
+            case .off: return .off
+            case .static: return .static
+            case .breathing, .razerPulse: return .breathing
+            case .spectrum: return .spectrum
+            case .wave: return .wave
+            }
+        }()
+        let br: UInt8 = (syncEffect == .off) ? 0 : syncMasterBrightness
+        let primary: MakoRGB = {
+            if let tid = activeSpatialThemeID,
+               let theme = FullDeskTheme.presets.first(where: { $0.id == tid }) {
+                return DeskSpatialLayout.sampleGradient(
+                    theme.makoZones,
+                    at: deskLayout.xCenter(for: .fireflyAndMouse),
+                    reversed: deskLayout.waveDirection == .rightToLeft
+                )
+            }
+            return (syncEffect == .razerPulse) ? .razerGreen : syncPrimaryColor
+        }()
+        let secondary: MakoRGB? = (syncEffect == .razerPulse || syncBreathingRandom) ? nil : syncSecondaryColor
+        let random: Bool = (syncEffect == .razerPulse) ? false : syncBreathingRandom
+
+        try? await basiliskDriver.setAllRegionsBrightness(br)
+        try? await basiliskDriver.applyChromaEffect(fx, primary: primary, secondary: secondary, random: random)
     }
 
     // MARK: - Huntsman V3 Pro TKL 8KHz Keyboard Controls
@@ -1479,6 +1984,7 @@ final class MakoViewModel {
         firefly.brightness = value
         if value > 0 { fireflyLastNonZeroBrightness = value }
         syncFireflyPreviewFromHardware()
+        persistLightingState()
         scheduleThrottled(key: "fireflyBr", delayMs: 55) {
             try await self.fireflyDriver.setBrightness(value)
         }
@@ -1514,6 +2020,7 @@ final class MakoViewModel {
         if let random { firefly.breathingRandom = random }
         if let waveDirection { firefly.waveDirection = waveDirection }
         syncFireflyPreviewFromHardware()
+        persistLightingState()
 
         let p = firefly.primaryColor
         let s = firefly.breathingRandom ? nil : firefly.secondaryColor
@@ -1533,6 +2040,7 @@ final class MakoViewModel {
         firefly.ledZones[index] = color
         firefly.isCustomFrameActive = true
         fireflyPreviewLEDs = firefly.ledZones
+        persistLightingState()
         let zones = firefly.ledZones
         runHardwareTask(statusOK: nil) {
             try await self.fireflyDriver.applyCustomFrame(zones, enterCustomMode: true, expectResponse: false, logPacket: false)
@@ -1545,6 +2053,7 @@ final class MakoViewModel {
         firefly.ledZones = normalized
         firefly.isCustomFrameActive = true
         fireflyPreviewLEDs = normalized
+        persistLightingState()
         runHardwareTask(statusOK: "鼠标垫已应用 17 区渐变：\(name)") {
             try await self.fireflyDriver.applyCustomFrame(normalized, enterCustomMode: true, expectResponse: true)
         }
@@ -1555,9 +2064,11 @@ final class MakoViewModel {
         if effect == .none {
             stopFireflySoftwareAnimation()
             syncFireflyPreviewFromHardware()
+            persistLightingState()
             return
         }
         firefly.isCustomFrameActive = true
+        persistLightingState()
         startFireflySoftwareAnimation(effect)
         flashStatus("鼠标垫 17 区流光引擎已启动：\(effect.displayName)")
     }
@@ -1566,20 +2077,26 @@ final class MakoViewModel {
         fireflyAnimationTask?.cancel()
         fireflyAnimationTask = Task { [weak self] in
             guard let self else { return }
-            if self.firefly.isConnected {
+            if self.firefly.isConnected && !self.isSystemSleepingOrScreenOff {
                 try? await self.fireflyDriver.setCustomMode(logPacket: false)
             }
             var t: Double = 0
+            var lastSent: [MakoRGB] = []
             while !Task.isCancelled {
+                if self.isSystemSleepingOrScreenOff {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
                 let frame = Self.renderSoftwareFrame(effect: effect, time: t, count: FireflyV2ProDriver.ledCount)
                 if self.isMainWindowVisible && self.selectedTab == .fireflyMouseMat {
                     self.fireflyPreviewLEDs = frame
                 }
-                if self.firefly.isConnected {
+                if self.firefly.isConnected && !PersistedLightingState.framesVisuallyEqual(frame, lastSent, tolerance: 1) {
+                    lastSent = frame
                     try? await self.fireflyDriver.applyCustomFrame(frame, enterCustomMode: false, expectResponse: false, logPacket: false)
                 }
-                t += 0.08
-                try? await Task.sleep(nanoseconds: 65_000_000)
+                t += 0.095
+                try? await Task.sleep(nanoseconds: 80_000_000)
             }
         }
     }
@@ -1636,14 +2153,13 @@ final class MakoViewModel {
             while !Task.isCancelled {
                 let intervalNs: UInt64
                 if let self {
-                    intervalNs = (self.isMainWindowVisible && self.selectedTab == .seirenMic)
-                        ? 2_500_000_000
-                        : 5_000_000_000
+                    let isActivelyViewing = (self.isMainWindowVisible && self.selectedTab == .seirenMic) || self.isMenuBarPopoverOpen
+                    intervalNs = isActivelyViewing ? 2_500_000_000 : 30_000_000_000
                 } else {
                     return
                 }
                 try? await Task.sleep(nanoseconds: intervalNs)
-                guard let self, self.seiren.isConnected else { continue }
+                guard let self, !self.isSystemSleepingOrScreenOff, self.seiren.isConnected else { continue }
                 if let hwMuted = await self.seirenDriver.readHardwareMuteOnly(),
                    hwMuted != self.seiren.isHardwareMuted {
                     self.seiren.isHardwareMuted = hwMuted
@@ -1856,6 +2372,7 @@ final class MakoViewModel {
         snapshot.chroma.brightness = value
         if value > 0 { lastNonZeroBrightness = value }
         updatePreviewTickerState()
+        persistLightingState()
         scheduleThrottled(key: "makoBr", delayMs: 55) {
             _ = try await self.client.send(MakoProtocol.setChromaBrightness(value))
         }
@@ -1878,6 +2395,7 @@ final class MakoViewModel {
         stopSoftwareAnimation()
         snapshot.chroma.mode = mode
         updatePreviewTickerState()
+        persistLightingState()
         runHardwareTask(statusOK: "音箱灯效已切换：\(mode.displayName)") {
             switch mode {
             case .off:
@@ -1914,6 +2432,8 @@ final class MakoViewModel {
         snapshot.chroma.secondaryColor = color
         if snapshot.chroma.mode == .breathing {
             setHardwareChromaMode(.breathing)
+        } else {
+            persistLightingState()
         }
     }
 
@@ -1923,6 +2443,7 @@ final class MakoViewModel {
         snapshot.chroma.zones[index] = color
         snapshot.chroma.mode = .customFrame
         previewZones = snapshot.chroma.zones
+        persistLightingState()
         runHardwareTask(statusOK: nil) {
             _ = try await self.client.send(MakoProtocol.setChromaCustomMode())
             _ = try await self.client.send(MakoProtocol.setChromaCustomFrame(zones: self.snapshot.chroma.zones, expectResponse: false), logPacket: false)
@@ -1934,6 +2455,7 @@ final class MakoViewModel {
         snapshot.chroma.zones = zones
         snapshot.chroma.mode = .customFrame
         previewZones = zones
+        persistLightingState()
         runHardwareTask(statusOK: "已应用 10 区灯效：\(name)") {
             _ = try await self.client.send(MakoProtocol.setChromaCustomMode())
             _ = try await self.client.send(MakoProtocol.setChromaCustomFrame(zones: zones, expectResponse: true))
@@ -1945,9 +2467,11 @@ final class MakoViewModel {
         if effect == .none {
             stopSoftwareAnimation()
             syncPreviewFromHardware()
+            persistLightingState()
             return
         }
         snapshot.chroma.mode = .customFrame
+        persistLightingState()
         startSoftwareAnimation(effect)
         flashStatus("10 区流光引擎已启动：\(effect.displayName)")
     }
@@ -1957,23 +2481,30 @@ final class MakoViewModel {
         updatePreviewTickerState()
         animationTask = Task { [weak self] in
             guard let self else { return }
-            if self.snapshot.isConnected {
+            if self.snapshot.isConnected && !self.isSystemSleepingOrScreenOff {
                 _ = try? await self.client.send(MakoProtocol.setChromaCustomMode())
             }
             var t: Double = 0
+            var lastSent: [MakoRGB] = []
             while !Task.isCancelled {
+                if self.isSystemSleepingOrScreenOff {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
                 let frame = Self.renderSoftwareFrame(effect: effect, time: t)
                 if self.isMainWindowVisible && (self.selectedTab == .chromaSync || self.selectedTab == .makoSpeaker) {
                     self.previewZones = frame
                 }
-                if self.snapshot.isConnected {
+                // Rate-limit Mako X Full-Speed USB EP0 to ~6 FPS and skip visually identical frames
+                if self.snapshot.isConnected && !PersistedLightingState.framesVisuallyEqual(frame, lastSent, tolerance: 2) {
+                    lastSent = frame
                     _ = try? await self.client.send(
                         MakoProtocol.setChromaCustomFrame(zones: frame, expectResponse: false),
                         logPacket: false
                     )
                 }
-                t += 0.08
-                try? await Task.sleep(nanoseconds: 65_000_000)
+                t += 0.18
+                try? await Task.sleep(nanoseconds: 165_000_000)
             }
         }
     }
@@ -2121,6 +2652,11 @@ final class MakoViewModel {
                 fx = .static
             }
             self.syncEffect = fx
+            self.lightingAuthority = .smartScene
+            self.activeSmartSceneID = scene.id
+            self.activeFullDeskThemeID = nil
+            self.activeSpatialThemeID = nil
+            self.persistLightingState()
             self.executeUnifiedSync(
                 effect: fx,
                 targetBrightness: scene.brightness,

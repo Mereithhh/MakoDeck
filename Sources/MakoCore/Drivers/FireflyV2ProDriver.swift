@@ -66,6 +66,10 @@ public final class FireflyV2ProDriver: RazerDeviceDriver, @unchecked Sendable {
         RazerProtocol25.getChromaEffect(region: backlightRegion)
     }
 
+    public static func getLiveEffectCommand() -> MakoProtocol.Command {
+        RazerProtocol25.getChromaEffect(region: backlightRegion, storage: 0x00)
+    }
+
     public static func customFrameCommand(colors: [MakoRGB], expectResponse: Bool = true) -> MakoProtocol.Command {
         let normalized = normalizeLEDs(colors)
         return RazerProtocol25.setChromaCustomFrame(row: 0, colors: normalized, expectResponse: expectResponse)
@@ -141,6 +145,14 @@ public final class FireflyV2ProDriver: RazerDeviceDriver, @unchecked Sendable {
         }
         if let r = try? await send(Self.getEffectCommand()), r.isSuccess {
             Self.parseEffectResponse(r.data, into: &snap)
+        }
+        // Volatile Custom Mode (0x08) is stored in storage 0x00; check live layer so Custom Frame state is accurately detected.
+        if let live = try? await send(Self.getLiveEffectCommand()), live.isSuccess, live.data.count >= 3 {
+            if live.data[2] == 0x08 {
+                snap.isCustomFrameActive = true
+            } else if !snap.isCustomFrameActive {
+                Self.parseEffectResponse(live.data, into: &snap)
+            }
         }
         return snap
     }

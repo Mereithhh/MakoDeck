@@ -106,8 +106,19 @@ struct PowerView: View {
                     ShadcnSeparator()
 
                     ShadcnToggleRow(
+                        title: "启动、唤醒与重连时自动恢复灯光",
+                        description: "在开机登录、休眠唤醒及 USB 重插后自动将保存的光效同步至全桌面设备",
+                        isOn: Binding(
+                            get: { vm.autoSyncOnLaunchAndWake },
+                            set: { vm.autoSyncOnLaunchAndWake = $0 }
+                        )
+                    )
+
+                    ShadcnSeparator()
+
+                    ShadcnToggleRow(
                         title: "登录 macOS 时自动启动 MakoDeck",
-                        description: "常驻顶部菜单栏，随时一键切音源、调灯光和音量",
+                        description: "开机静默驻留顶部菜单栏（不弹主窗、不占程序坞），随时调灯光和音量",
                         isOn: Binding(
                             get: { vm.launchAtLogin },
                             set: { vm.toggleLaunchAtLogin($0) }
