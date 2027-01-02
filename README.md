@@ -9,9 +9,9 @@
 
 ## Why MakoDeck? / 为什么做它？
 
-- **Zero Account / Ultra-Lightweight**：不强制登录 Razer ID，无臃肿后台进程，纯原生 Swift `@Observable` + `IOKit` + `CoreAudio`；实测 **0.0% 空载 CPU、2.1 MB `.app` / 1.5 MB DMG**。
-- **Zero-Permission USB Control**：通过 `IOUSBDeviceInterface` Control EP0 与 `IOHIDManager` 直连硬件，鼠标/键盘/音箱/麦克风均无需 root 或关闭 SIP。
-- **Unified Full-Desk Chroma Sync**：一个面板同时同步音箱、键盘、鼠标与发光鼠标垫的亮度、灯效与一键全桌面氛围主题。
+- **Zero Account / Ultra-Lightweight**：不强制登录 Razer ID，无臃肿后台进程，纯原生 Swift `@Observable` + `IOKit` + `CoreAudio`；支持**开机静默驻留菜单栏（零弹窗、关窗自动收起 Dock 图标）与息屏/休眠零发包休眠**，实测 **0.0% 空载 CPU、2.1 MB `.app` / 1.5 MB DMG**。
+- **Zero-Permission USB Control**：通过 `IOUSBDeviceInterface` Control EP0（含 `Class/CommandID` 响应校验）与 `IOHIDManager` 直连硬件，鼠标/键盘/鼠标垫/音箱/麦克风均无需 root 或输入监控权限。
+- **Persistent Full-Desk & Spatial Chroma Sync**：一个面板同步音箱、键盘、鼠标与发光鼠标垫的亮度、灯效与空间桌面流光，完整持久化用户灯效配置（`makodeck.lightingProfile.v1`），在**重启登录、睡眠唤醒、USB 热插拔与 2.4G 无线鼠标唤醒**时自动重同步，并提供在线固件检测中心。
 - **Pluggable Multi-Device Architecture**：统一 `VID 0x1532` 热插拔总线与 `RazerDeviceDriver` 插件注册表，欢迎社区按模板轻松扩展更多雷蛇设备。
 
 ---
@@ -20,7 +20,7 @@
 
 ### 1. Razer Mako X (`0x1532:0x05AD` · Desktop 2.0 Speaker)
 - **Firmware Auto-Sleep Fix**：直接写硬件寄存器 `0x07/0x08` 与 `0x07/0x03`，持久关闭 15 分钟自动休眠；另配可选 `-88 dBFS` 静默音频保活引擎。
-- **Chroma RGB 10-Zone Studio**：亮度、硬件内置灯效、10 区底座逐灯自定义（`0x0F/0x03`）、6 套渐变主题 + 5 种 15fps 实时流光动画。
+- **Chroma RGB 10-Zone Studio**：亮度、硬件内置灯效、10 区底座逐灯自定义（`0x0F/0x03`）、6 套渐变主题 + 5 种实时流光动画（内置 12 Mbps 全速 USB EP0 帧差去重、`~5.5fps` 节流与热插拔避让护栏，零争用 macOS `usbaudiod` 音频流）。
 - **10-Band Hardware DSP EQ**：31Hz–16kHz（±12 dB）硬件均衡器、5 档预设 + 8 套电竞/声学曲线。
 - **Audio Source & PD Telemetry**：USB-C / Bluetooth 5.3 / AUX 切换、45W PD 满血供电（30W RMS）遥测、macOS CoreAudio 输出直切与音量控制。
 
